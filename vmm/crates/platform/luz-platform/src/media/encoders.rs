@@ -196,6 +196,32 @@ mod tests {
         assert!(find(Some(u64::MAX), Codec::H264).is_err());
     }
 
+    /// The one of the processor: each picture at once, in order and with its own time.
+    #[test]
+    fn the_software_encoder_holds_no_picture_back() {
+        if software().is_err() {
+            return; // a Windows without Media Foundation
+        }
+        let settings = Settings {
+            codec: Codec::H264,
+            width: WIDTH,
+            height: HEIGHT,
+            fps: FPS,
+            bitrate: 1_000_000,
+            gop: 60,
+        };
+        let mut encoder = Encoder::open(&settings, Which::Software, None).unwrap();
+        // Frames come when the screen changes, not at the rate of the settings.
+        let shown: Vec<u64> = (0..12).map(|n| 5_000_000 + n * n * 40_000).collect();
+        let mut times = Vec::new();
+        for (n, &at) in shown.iter().enumerate() {
+            let nv12 = vec![(n * 16) as u8; (WIDTH * HEIGHT * 3 / 2) as usize];
+            let units = encoder.encode(&nv12, at, false).unwrap();
+            times.extend(units.iter().map(|unit| unit.time_us));
+        }
+        assert_eq!(times, shown);
+    }
+
     #[test]
     fn an_encoder_nobody_has_is_refused() {
         let settings = Settings {

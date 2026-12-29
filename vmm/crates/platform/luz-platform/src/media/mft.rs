@@ -8,13 +8,16 @@ use std::time::Duration;
 
 use windows::Win32::Graphics::Direct3D11::ID3D11Device;
 use windows::Win32::Media::MediaFoundation::{
-    IMFActivate, IMFDXGIDeviceManager, IMFMediaType, IMFShutdown, IMFTransform, MF_MT_AVG_BITRATE,
-    MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE,
+    CODECAPI_AVEncCommonMeanBitRate, CODECAPI_AVEncCommonRateControlMode,
+    CODECAPI_AVEncMPVDefaultBPictureCount, CODECAPI_AVEncMPVGOPSize, CODECAPI_AVLowLatencyMode,
+    ICodecAPI, IMFActivate, IMFDXGIDeviceManager, IMFMediaType, IMFShutdown, IMFTransform,
+    MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE,
     MF_MT_MPEG2_PROFILE, MF_MT_SUBTYPE, MFCreateDXGIDeviceManager, MFCreateMediaType,
     MFMediaType_Video, MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_HARDWARE,
     MFT_ENUM_FLAG_SORTANDFILTER, MFT_ENUM_FLAG_SYNCMFT, MFT_ENUM_HARDWARE_URL_Attribute,
     MFT_FRIENDLY_NAME_Attribute, MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_END_STREAMING,
     MFT_REGISTER_TYPE_INFO, MFTEnumEx, MFVideoFormat_NV12, MFVideoInterlace_Progressive,
+    eAVEncCommonRateControlMode_CBR,
 };
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Variant::{VARIANT, VT_BOOL, VT_UI4};
@@ -38,7 +41,7 @@ pub(super) fn variant_u32(value: u32) -> VARIANT {
     v
 }
 
-pub(super) fn variant_bool(value: bool) -> VARIANT {
+fn variant_bool(value: bool) -> VARIANT {
     let mut v = VARIANT::default();
     // SAFETY: as in `variant_u32`; VARIANT_TRUE is -1.
     unsafe {
@@ -202,6 +205,25 @@ pub(crate) fn encoded_type(settings: &Settings) -> Result<IMFMediaType, String> 
             .map_err(|e| error("profile", e))?;
     }
     Ok(t)
+}
+
+/// Low latency, constant bit rate, the distance of key frames, no B pictures.
+pub(super) fn set_properties(codec: &ICodecAPI, settings: &Settings, hardware: bool) {
+    let cbr = eAVEncCommonRateControlMode_CBR.0 as u32;
+    // SAFETY: CODECAPI properties of the encoder, set before streaming; an encoder may refuse some.
+    unsafe {
+        let _ = codec.SetValue(&CODECAPI_AVLowLatencyMode, &variant_bool(true));
+        let _ = codec.SetValue(&CODECAPI_AVEncCommonRateControlMode, &variant_u32(cbr));
+        let _ = codec.SetValue(
+            &CODECAPI_AVEncCommonMeanBitRate,
+            &variant_u32(settings.bitrate),
+        );
+        let _ = codec.SetValue(&CODECAPI_AVEncMPVGOPSize, &variant_u32(settings.gop));
+        if !hardware || settings.codec != Codec::H264 {
+            // A frame that waits for a later one is late.
+            let _ = codec.SetValue(&CODECAPI_AVEncMPVDefaultBPictureCount, &variant_u32(0));
+        }
+    }
 }
 
 impl Codec {

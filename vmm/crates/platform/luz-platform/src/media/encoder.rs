@@ -9,13 +9,10 @@ use std::time::Duration;
 
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D};
 use windows::Win32::Media::MediaFoundation::{
-    CODECAPI_AVEncCommonMeanBitRate, CODECAPI_AVEncCommonRateControlMode,
-    CODECAPI_AVEncMPVDefaultBPictureCount, CODECAPI_AVEncMPVGOPSize,
-    CODECAPI_AVEncVideoForceKeyFrame, CODECAPI_AVLowLatencyMode, ICodecAPI, IMFDXGIDeviceManager,
-    IMFMediaEventGenerator, IMFSample, IMFTransform, MF_TRANSFORM_ASYNC_UNLOCK, MF_VERSION,
-    MFSTARTUP_LITE, MFStartup, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
-    MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_MESSAGE_SET_D3D_MANAGER,
-    MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MFVideoFormat_NV12, eAVEncCommonRateControlMode_CBR,
+    CODECAPI_AVEncVideoForceKeyFrame, ICodecAPI, IMFDXGIDeviceManager, IMFMediaEventGenerator,
+    IMFSample, IMFTransform, MF_TRANSFORM_ASYNC_UNLOCK, MF_VERSION, MFSTARTUP_LITE, MFStartup,
+    MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_NOTIFY_START_OF_STREAM,
+    MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MFVideoFormat_NV12,
 };
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 use windows::core::Interface;
@@ -23,7 +20,7 @@ use windows::core::Interface;
 use super::async_mft::AsyncPump;
 use super::codec::Codec;
 use super::mft::{
-    Candidate, Mft, candidates, encoded_type, error, manager_of, variant_bool, variant_u32,
+    Candidate, Mft, candidates, encoded_type, error, manager_of, set_properties, variant_u32,
     video_type,
 };
 use super::samples::{sample, take_output, texture_sample};
@@ -77,7 +74,17 @@ pub struct Encoder {
 type Started = (Mft, Option<AsyncPump>, Option<ICodecAPI>);
 
 /// Types, rate control and streaming start of an encoder; returns its CODECAPI.
-fn configure(transform: &IMFTransform, settings: &Settings) -> Result<Option<ICodecAPI>, String> {
+fn configure(
+    transform: &IMFTransform,
+    settings: &Settings,
+    hardware: bool,
+) -> Result<Option<ICodecAPI>, String> {
+    let codec = transform.cast::<ICodecAPI>().ok();
+    // Windows' own encoder takes properties after its types without a word and does not follow them: it then holds
+    // eight frames back and gives them out of order (B pictures).
+    if let Some(codec) = codec.as_ref().filter(|_| !hardware) {
+        set_properties(codec, settings, hardware);
+    }
     // SAFETY: the transform is ours; the types are set output first, as encoders require.
     unsafe {
         transform
@@ -87,23 +94,8 @@ fn configure(transform: &IMFTransform, settings: &Settings) -> Result<Option<ICo
             .SetInputType(0, &video_type(&MFVideoFormat_NV12, settings)?, 0)
             .map_err(|e| error("SetInputType", e))?;
     }
-    let codec = transform.cast::<ICodecAPI>().ok();
-    if let Some(codec) = &codec {
-        let cbr = eAVEncCommonRateControlMode_CBR.0 as u32;
-        // SAFETY: CODECAPI properties of the encoder, set before streaming; an encoder may refuse some.
-        unsafe {
-            let _ = codec.SetValue(&CODECAPI_AVLowLatencyMode, &variant_bool(true));
-            let _ = codec.SetValue(&CODECAPI_AVEncCommonRateControlMode, &variant_u32(cbr));
-            let _ = codec.SetValue(
-                &CODECAPI_AVEncCommonMeanBitRate,
-                &variant_u32(settings.bitrate),
-            );
-            let _ = codec.SetValue(&CODECAPI_AVEncMPVGOPSize, &variant_u32(settings.gop));
-            if settings.codec != Codec::H264 {
-                // A frame that waits for a later one is late.
-                let _ = codec.SetValue(&CODECAPI_AVEncMPVDefaultBPictureCount, &variant_u32(0));
-            }
-        }
+    if let Some(codec) = codec.as_ref().filter(|_| hardware) {
+        set_properties(codec, settings, hardware);
     }
     // SAFETY: the start messages of our transform, its types set.
     unsafe {
@@ -143,7 +135,7 @@ fn start_hardware(
     let events = transform
         .cast::<IMFMediaEventGenerator>()
         .map_err(|e| error("events", e))?;
-    let codec = configure(transform, settings)?;
+    let codec = configure(transform, settings, true)?;
     Ok((mft, Some(AsyncPump::new(events)), codec))
 }
 
@@ -172,7 +164,7 @@ fn start(
     let software = candidates(&codec.format().0, false)?.into_iter().next();
     let software = software.ok_or("no H.264 encoder (Media Foundation missing?)")?;
     let mft = software.open()?;
-    let api = configure(&mft.transform, settings)?;
+    let api = configure(&mft.transform, settings, false)?;
     Ok(((mft, None, api), software.name, false))
 }
 
