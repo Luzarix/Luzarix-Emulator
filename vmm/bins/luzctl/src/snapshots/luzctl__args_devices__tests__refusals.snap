@@ -1,0 +1,27 @@
+---
+source: bins/luzctl/src/args_devices.rs
+expression: "parsed.join(\"\\n\\n\")"
+---
+devices create Phone
+=> Err("--image is needed (usage: luzctl devices create <name> --image ID [--cpus N] [--memory MiB] [--size WxH] [--dpi N] [--network wifi|none|mobile:CC[:MCCMNC[:2g|3g|4g|5g]]] [--proxy URL|PROXY] [--wallpaper NAME] [--keep-on] [--layer ID]... [--graphics auto|gpu|host-cpu|guest-cpu] [--power performance|balanced|eco] [--recovery off|failure|frozen] [--app NAME]... [--time-zone ZONE] [--no-root] [--label k=v]... [--config FILE] [--plain-image])")
+
+devices create Phone --image x --network lte
+=> Err("--network is wifi, none or mobile:CC[:MCCMNC[:4g]], not `lte`")
+
+devices create Phone --image x --power turbo
+=> Err("--power is performance, balanced or eco, not `turbo`")
+
+devices rm
+=> Err("usage: luzctl devices rm <device> [--force]")
+
+device Phone tap 10
+=> Err("usage: luzctl device <device> tap <x> <y>")
+
+devices list --wait
+=> Err("unknown option --wait (usage: devices list)")
+
+devices start Phone --timeout-ms
+=> Err("--timeout-ms needs a value")
+
+teleport
+=> Err("unknown command `teleport`; see `luzctl help`")

@@ -1,0 +1,43 @@
+From 3ac04c7ac3a4bc9f2806eb73ed4cb067300b193f Mon Sep 17 00:00:00 2001
+From: The Luzarix Authors <noreply@luzarix.invalid>
+Date: Sat, 19 Dec 2026 11:02:14 +0200
+Subject: [PATCH] Luzarix 0013: libslirp from a local folder (LUZ_LIBSLIRP_DIR)
+
+On Windows net_util links libslirp through libslirp.lib, and its build
+script downloads crosvm's prebuilt DLL and import library. With
+LUZ_LIBSLIRP_DIR set, the build links the import library of that folder
+instead (a libslirp built from pinned sources, GLib as separate DLLs) and
+downloads nothing; the DLLs it names are shipped next to crosvm.exe.
+Without the variable nothing changes.
+
+---
+ net_util/build.rs | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/net_util/build.rs b/net_util/build.rs
+index 5876b3f..7c779f0 100644
+--- a/net_util/build.rs
++++ b/net_util/build.rs
+@@ -14,6 +14,19 @@ fn main() {
+     // required libslirp DLL & lib). The integration here (win_slirp::main) is specific to crosvm's
+     // build process.
+     if std::env::var("CARGO_CFG_WINDOWS").is_ok() {
++        // Luzarix: a libslirp built from pinned sources (host/libslirp of the Luzarix emulator:
++        // libslirp.lib and the DLLs it names) instead of the prebuilt download.
++        println!("cargo::rerun-if-env-changed=LUZ_LIBSLIRP_DIR");
++        if let Ok(dir) = std::env::var("LUZ_LIBSLIRP_DIR") {
++            let dir = std::path::PathBuf::from(dir);
++            assert!(
++                dir.join(SLIRP_LIB).is_file(),
++                "LUZ_LIBSLIRP_DIR has no {SLIRP_LIB}"
++            );
++            println!("cargo::rerun-if-changed={}", dir.join(SLIRP_LIB).display());
++            println!("cargo::rustc-link-search={}", dir.display());
++            return;
++        }
+         let version = std::fs::read_to_string(PREBUILTS_VERSION_FILENAME)
+             .unwrap()
+             .trim()
+-- 
+2.54.0.windows.1
+

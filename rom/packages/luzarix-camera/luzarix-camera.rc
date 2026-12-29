@@ -1,0 +1,9 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+# Luzarix board: the cameras take their pictures from the host (ADR 0038). `luzcam` files lie over the folders of the
+# emulated camera HAL's APEX: the HAL library that plays `libluzcamio.so` instead of a video file, the list of cameras that
+# names this source, and the two cameras' descriptions. init.rc has activated the APEXes in its own `post-fs-data`; the HAL starts later,
+# with the class `hal`. A mount that fails leaves the HAL as the image has it, with its drawn scene.
+on post-fs-data
+    mount overlay overlay /apex/com.google.emulated.camera.provider.hal/lib64 ro lowerdir=/vendor/lib64/luzarix-camera:/apex/com.google.emulated.camera.provider.hal/lib64
+    mount overlay overlay /apex/com.google.emulated.camera.provider.hal/etc/config ro lowerdir=/vendor/etc/luzarix-camera/config:/apex/com.google.emulated.camera.provider.hal/etc/config

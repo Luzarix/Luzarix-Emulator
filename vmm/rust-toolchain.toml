@@ -1,0 +1,8 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+# Pinned toolchain. Changing it is a deliberate step with tests and benchmarks.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["rustfmt", "clippy", "llvm-tools"]
+targets = ["x86_64-pc-windows-msvc", "aarch64-apple-darwin"]

@@ -1,0 +1,23 @@
+---
+source: bins/luzctl/src/actions_recipe.rs
+expression: "out.join(\"\\n----\\n\")"
+---
+recipe.json:9: warning: apps[0].file: an app of Android
+My image can be built
+  app      org.example.notes 1.4 (user)
+  files    2
+  removes  /product/app/Calendar
+  script   scripts/first-start.sh (runs as root in the device)
+  setup    scripts, apps (needs an image with `layer_setup`)
+  size     12.3 MB
+----
+recipe.json:5: files[0].to: /system/x is not in a partition of a layer
+recipe.json:1: not JSON
+recipe.json:9: warning: apps[0].file: an app of Android
+2 problems: the recipe cannot be built
+----
+the recipe cannot be made a layer:
+recipe.json:5: files[0].to: no
+
+----
+no folder at this absolute path

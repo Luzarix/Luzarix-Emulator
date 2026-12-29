@@ -1,0 +1,44 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+# Luzarix board: vendor HAL services whose host side the board does not have yet.
+#
+# init parses /product/etc/init before the .rc files of vendor APEXes, so these definitions come
+# first and the APEX ones are dropped as duplicates; `disabled` keeps them out of `class_start`.
+# Without this they restart in a loop and keep the guest busy (A1 measurements, idle CPU).
+# Remove an entry when its host side lands: Bluetooth / Thread / UWB radios (later stages). Meanwhile
+# Bluetooth is off and the features of the others are unavailable (../sysconfig/luzarix-board.xml), so no system
+# service waits for these HALs.
+
+# The RIL has its host side (modem simulator, stage A5) and runs in every network mode: Android's phone
+# process waits for the radio HAL and is killed as not responding without it. Without a mobile
+# network the host's modem has no SIM card. The definition is the APEX one (its groups and capabilities: the
+# data path needs NET_ADMIN).
+service vendor.ril-daemon /apex/com.google.cf.rild/bin/hw/android.hardware.radio-service.cuttlefish
+    class main
+    user radio
+    group radio inet misc audio log readproc wakelock
+    capabilities BLOCK_SUSPEND NET_ADMIN NET_RAW
+
+service bt_hci /apex/com.google.cf.bt/bin/hw/android.hardware.bluetooth-service.cuttlefish
+    class hal
+    user bluetooth
+    disabled
+
+service vendor.threadnetwork_hal /apex/com.android.hardware.threadnetwork/bin/hw/android.hardware.threadnetwork-service
+    class hal
+    user thread_network
+    disabled
+
+service vendor.uwb_hal /apex/com.android.hardware.uwb/bin/hw/android.hardware.uwb-service
+    class hal
+    user uwb
+    disabled
+
+# The first boot of a device made from another one's userdata (ro.boot.luzarix.identity_reset): Android's per-app IDs
+# (ANDROID_ID, SSAID) and the random keys it made at its first start came with it; without them system_server
+# makes the device's own.
+on post-fs-data && property:ro.boot.luzarix.identity_reset=1
+    rm /data/system/users/0/settings_ssaid.xml
+    rm /data/system/sensor_service/hmac_key
+    rm /data/system/watchlist_settings.xml
+    rm /data/system/autofill_service/noise_injection_masterseed

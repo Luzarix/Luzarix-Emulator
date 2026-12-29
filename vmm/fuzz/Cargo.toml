@@ -1,0 +1,28 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "luz-fuzz"
+description = "Fuzz targets: every byte from the guest or over LVMP is untrusted."
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+luz-control = { path = "../crates/control/luz-control" }
+serde_json = "1.0.154"
+
+# Own workspace: fuzzing needs the nightly toolchain and sanitizer flags.
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "lvmp_request"
+path = "fuzz_targets/lvmp_request.rs"
+test = false
+doc = false
+bench = false

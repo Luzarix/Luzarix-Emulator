@@ -1,0 +1,289 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:luzarix:lvb:1:board",
+  "title": "Luzarix virtual board lvb/1",
+  "description": "Resolved machine that luzvm assembles. Contract: docs/board.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["lvb", "revision", "name", "arch", "cpu", "memory", "interrupts", "clock", "boot", "transport", "disks", "devices", "channels"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "lvb": { "type": "string", "pattern": "^1\\.(0|[1-9][0-9]*)$", "description": "Contract version 1.<minor>." },
+    "revision": { "type": "integer", "minimum": 0, "description": "Revision of this board description's data." },
+    "name": { "$ref": "#/$defs/name" },
+    "description": { "type": "string" },
+    "arch": { "enum": ["x86_64", "arm64"] },
+    "profile": { "enum": ["minimal", "automation", "testing", "performance"] },
+    "cpu": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["count"],
+      "properties": {
+        "count": { "type": "integer", "minimum": 1, "maximum": 8 },
+        "required_features": { "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z0-9_]+$" } }
+      }
+    },
+    "memory": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["size_mib"],
+      "properties": {
+        "size_mib": { "type": "integer", "minimum": 1024, "maximum": 65536, "multipleOf": 256 }
+      }
+    },
+    "interrupts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["controller", "msi"],
+      "properties": {
+        "controller": { "enum": ["x2apic", "gicv3"] },
+        "msi": { "enum": ["msi-x", "msi"] }
+      }
+    },
+    "clock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sources"],
+      "properties": {
+        "sources": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "enum": ["hyperv-reference-tsc", "hyperv-stimer", "arm-generic-timer"] }
+        }
+      }
+    },
+    "boot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocol", "hardware_description", "power_interface", "bootconfig"],
+      "properties": {
+        "protocol": { "const": "direct" },
+        "hardware_description": { "enum": ["acpi", "fdt"] },
+        "power_interface": { "enum": ["acpi", "psci"] },
+        "bootconfig": { "const": true },
+        "cmdline": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "transport": { "const": "pci" },
+    "disks": {
+      "type": "array",
+      "minItems": 4,
+      "items": { "$ref": "#/$defs/disk" },
+      "allOf": [
+        { "contains": { "$ref": "#/$defs/disk-role-super" } },
+        { "contains": { "$ref": "#/$defs/disk-role-userdata" } },
+        { "contains": { "$ref": "#/$defs/disk-role-misc" } },
+        { "contains": { "$ref": "#/$defs/disk-role-metadata" } }
+      ]
+    },
+    "devices": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/device" },
+      "allOf": [
+        { "contains": { "$ref": "#/$defs/device-type-virtio-console" }, "minContains": 1, "maxContains": 1 },
+        { "contains": { "$ref": "#/$defs/device-type-virtio-vsock" }, "minContains": 1, "maxContains": 1 },
+        { "contains": { "$ref": "#/$defs/device-type-virtio-gpu" }, "minContains": 1, "maxContains": 1 },
+        { "contains": { "$ref": "#/$defs/device-type-virtio-rng" } },
+        { "contains": { "$ref": "#/$defs/device-type-rtc" } },
+        { "contains": { "$ref": "#/$defs/device-type-vmgenid" } },
+        { "contains": { "required": ["type", "kind"], "properties": { "type": { "const": "virtio-input" }, "kind": { "const": "multitouch" } } } },
+        { "contains": { "required": ["type", "kind"], "properties": { "type": { "const": "virtio-input" }, "kind": { "const": "keyboard" } } } },
+        { "contains": { "required": ["type", "role"], "properties": { "type": { "const": "virtio-net" }, "role": { "const": "mobile" } } } }
+      ]
+    },
+    "channels": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["console", "vsock"],
+      "properties": {
+        "console": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["index", "name"],
+            "properties": {
+              "index": { "type": "integer", "minimum": 0, "maximum": 31 },
+              "name": { "$ref": "#/$defs/name" }
+            }
+          }
+        },
+        "vsock": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["port", "name"],
+            "properties": {
+              "port": { "type": "integer", "minimum": 1, "maximum": 4294967294 },
+              "name": { "$ref": "#/$defs/name" }
+            }
+          }
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "arch": { "const": "x86_64" } } },
+      "then": {
+        "properties": {
+          "cpu": { "properties": { "required_features": { "allOf": [{ "contains": { "const": "avx2" } }, { "contains": { "const": "xsave" } }] } }, "required": ["required_features"] },
+          "interrupts": { "properties": { "controller": { "const": "x2apic" }, "msi": { "const": "msi-x" } } },
+          "clock": { "properties": { "sources": { "items": { "enum": ["hyperv-reference-tsc", "hyperv-stimer"] } } } },
+          "boot": { "properties": { "hardware_description": { "const": "acpi" }, "power_interface": { "const": "acpi" } } },
+          "devices": { "items": { "$ref": "#/$defs/arch-models-x86_64" } }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "arch": { "const": "arm64" } } },
+      "then": {
+        "properties": {
+          "interrupts": { "properties": { "controller": { "const": "gicv3" }, "msi": { "const": "msi" } } },
+          "clock": { "properties": { "sources": { "items": { "const": "arm-generic-timer" } } } },
+          "boot": { "properties": { "hardware_description": { "const": "fdt" }, "power_interface": { "const": "psci" } } },
+          "devices": { "items": { "$ref": "#/$defs/arch-models-arm64" } }
+        }
+      }
+    },
+    {
+      "if": { "required": ["profile"], "properties": { "profile": { "const": "minimal" } } },
+      "then": {
+        "properties": {
+          "cpu": { "properties": { "count": { "maximum": 2 } } },
+          "devices": {
+            "not": { "contains": { "$ref": "#/$defs/device-type-virtio-snd" } },
+            "items": { "if": { "$ref": "#/$defs/device-type-virtio-gpu" }, "then": { "properties": { "mode": { "const": "2d" } } } }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,47}$" },
+    "disk": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role", "device", "readonly"],
+      "properties": {
+        "role": { "enum": ["super", "userdata", "misc", "metadata", "vbmeta", "vbmeta_system", "vbmeta_vendor_dlkm", "vbmeta_system_dlkm", "boot", "init_boot", "vendor_boot", "frp"] },
+        "gpt_disk": { "$ref": "#/$defs/name", "description": "lvb 1.1: partitions with the same gpt_disk form one GPT disk, in list order; the GPT name is the role (+ slot suffix)." },
+        "slotted": { "type": "boolean", "default": false, "description": "lvb 1.1: the GPT name gets the A/B slot suffix (_a)." },
+        "device": { "enum": ["virtio-blk", "virtio-pmem"] },
+        "readonly": { "type": "boolean" },
+        "shared": { "type": "boolean", "default": false },
+        "queues": { "type": "integer", "minimum": 1, "maximum": 8, "default": 1 },
+        "discard": { "type": "boolean", "default": false }
+      },
+      "allOf": [
+        { "if": { "properties": { "role": { "enum": ["super", "vbmeta", "vbmeta_system", "vbmeta_vendor_dlkm", "vbmeta_system_dlkm", "boot", "init_boot", "vendor_boot"] } } }, "then": { "properties": { "readonly": { "const": true } } } },
+        { "if": { "required": ["shared"], "properties": { "shared": { "const": true } } }, "then": { "properties": { "readonly": { "const": true } } } }
+      ]
+    },
+    "disk-role-super": { "required": ["role"], "properties": { "role": { "const": "super" } } },
+    "disk-role-userdata": { "required": ["role"], "properties": { "role": { "const": "userdata" } } },
+    "disk-role-misc": { "required": ["role"], "properties": { "role": { "const": "misc" } } },
+    "disk-role-metadata": { "required": ["role"], "properties": { "role": { "const": "metadata" } } },
+    "display": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["width", "height", "dpi", "refresh_hz"],
+      "properties": {
+        "width": { "type": "integer", "minimum": 320, "maximum": 7680, "multipleOf": 2 },
+        "height": { "type": "integer", "minimum": 320, "maximum": 7680, "multipleOf": 2 },
+        "dpi": { "type": "integer", "minimum": 120, "maximum": 640 },
+        "refresh_hz": { "enum": [30, 60, 90, 120] }
+      }
+    },
+    "device-type-virtio-console": { "required": ["type"], "properties": { "type": { "const": "virtio-console" } } },
+    "device-type-virtio-vsock": { "required": ["type"], "properties": { "type": { "const": "virtio-vsock" } } },
+    "device-type-virtio-rng": { "required": ["type"], "properties": { "type": { "const": "virtio-rng" } } },
+    "device-type-virtio-input": { "required": ["type"], "properties": { "type": { "const": "virtio-input" } } },
+    "device-type-virtio-net": { "required": ["type"], "properties": { "type": { "const": "virtio-net" } } },
+    "device-type-virtio-gpu": { "required": ["type"], "properties": { "type": { "const": "virtio-gpu" } } },
+    "device-type-virtio-balloon": { "required": ["type"], "properties": { "type": { "const": "virtio-balloon" } } },
+    "device-type-virtio-snd": { "required": ["type"], "properties": { "type": { "const": "virtio-snd" } } },
+    "device-type-rtc": { "required": ["type"], "properties": { "type": { "const": "rtc" } } },
+    "device-type-vmgenid": { "required": ["type"], "properties": { "type": { "const": "vmgenid" } } },
+    "device-type-pvpanic": { "required": ["type"], "properties": { "type": { "const": "pvpanic" } } },
+    "device-type-uart": { "required": ["type"], "properties": { "type": { "const": "uart" } } },
+    "arch-models-x86_64": {
+      "allOf": [
+        { "if": { "$ref": "#/$defs/device-type-rtc" }, "then": { "properties": { "model": { "const": "cmos" } } } },
+        { "if": { "$ref": "#/$defs/device-type-uart" }, "then": { "properties": { "model": { "const": "16550" } } } }
+      ]
+    },
+    "arch-models-arm64": {
+      "allOf": [
+        { "if": { "$ref": "#/$defs/device-type-rtc" }, "then": { "properties": { "model": { "const": "pl030" } } } },
+        { "if": { "$ref": "#/$defs/device-type-uart" }, "then": { "properties": { "model": { "const": "pl011" } } } }
+      ]
+    },
+    "device": {
+      "type": "object",
+      "required": ["type", "id"],
+      "properties": {
+        "type": { "enum": ["virtio-console", "virtio-vsock", "virtio-rng", "virtio-input", "virtio-net", "virtio-gpu", "virtio-balloon", "virtio-snd", "rtc", "vmgenid", "pvpanic", "uart"] },
+        "id": { "$ref": "#/$defs/name" },
+        "pci_slot": { "type": "integer", "minimum": 1, "maximum": 31, "description": "lvb 1.1: fixed PCI device number on bus 0 (guest sepolicy and boot_devices depend on it)." }
+      },
+      "allOf": [
+        {
+          "if": { "$ref": "#/$defs/device-type-virtio-console" },
+          "then": { "required": ["ports"], "properties": { "ports": { "type": "integer", "minimum": 1, "maximum": 32 } } }
+        },
+        {
+          "if": { "$ref": "#/$defs/device-type-virtio-vsock" },
+          "then": { "required": ["guest_cid"], "properties": { "guest_cid": { "type": "integer", "minimum": 3, "maximum": 4294967294 } } }
+        },
+        {
+          "if": { "$ref": "#/$defs/device-type-virtio-input" },
+          "then": { "required": ["kind"], "properties": { "kind": { "enum": ["multitouch", "keyboard", "gamepad"] } } }
+        },
+        {
+          "if": { "$ref": "#/$defs/device-type-virtio-net" },
+          "then": {
+            "required": ["role"],
+            "properties": {
+              "role": { "enum": ["mobile", "wifi", "ethernet"] },
+              "queues": { "type": "integer", "minimum": 1, "maximum": 8, "default": 1 },
+              "features": { "type": "array", "uniqueItems": true, "items": { "enum": ["csum", "guest-csum", "tso", "mrg-rxbuf"] } }
+            }
+          }
+        },
+        {
+          "if": { "$ref": "#/$defs/device-type-virtio-gpu" },
+          "then": {
+            "required": ["mode", "displays"],
+            "properties": {
+              "mode": { "enum": ["2d", "gfxstream"] },
+              "displays": { "type": "array", "minItems": 1, "maxItems": 4, "items": { "$ref": "#/$defs/display" } },
+              "blob": { "type": "boolean", "default": false },
+              "host_visible": { "type": "boolean", "default": false }
+            }
+          }
+        },
+        {
+          "if": { "$ref": "#/$defs/device-type-virtio-balloon" },
+          "then": { "properties": { "free_page_reporting": { "type": "boolean", "default": true }, "stats": { "type": "boolean", "default": true } } }
+        },
+        {
+          "if": { "$ref": "#/$defs/device-type-virtio-snd" },
+          "then": { "properties": { "outputs": { "type": "integer", "minimum": 0, "maximum": 4, "default": 1 }, "inputs": { "type": "integer", "minimum": 0, "maximum": 4, "default": 1 } } }
+        },
+        {
+          "if": { "$ref": "#/$defs/device-type-rtc" },
+          "then": { "required": ["model"], "properties": { "model": { "enum": ["cmos", "pl030"] } } }
+        },
+        {
+          "if": { "$ref": "#/$defs/device-type-uart" },
+          "then": { "required": ["model"], "properties": { "model": { "enum": ["16550", "pl011"] } } }
+        }
+      ],
+      "unevaluatedProperties": false
+    }
+  }
+}

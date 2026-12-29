@@ -1,0 +1,10 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+# Luzarix board: the guest Vulkan driver of the GPU mode is the board's own (ADR 0020), /vendor/lib64/hw/vulkan.ranchu.so.
+#
+# The bootstrap vendor APEX com.google.cf.vulkan sets ro.vulkan.apex at `on init`, and Android's Vulkan loader then
+# takes the driver from that APEX. In the GPU mode (androidboot.hardware.vulkan=ranchu) the property is set empty
+# first: the loader goes on to the built-in driver of /vendor. The CPU modes keep SwiftShader (vulkan.pastel.so) from
+# the APEX.
+on early-init && property:ro.boot.hardware.vulkan=ranchu
+    setprop ro.vulkan.apex ""

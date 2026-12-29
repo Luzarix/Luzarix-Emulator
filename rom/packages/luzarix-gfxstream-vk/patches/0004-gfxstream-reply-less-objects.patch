@@ -1,0 +1,507 @@
+diff --git a/src/gfxstream/guest/vulkan/gfxstream_vk_device.cpp b/src/gfxstream/guest/vulkan/gfxstream_vk_device.cpp
+index 1ad289b..051a3c7 100644
+--- a/src/gfxstream/guest/vulkan/gfxstream_vk_device.cpp
++++ b/src/gfxstream/guest/vulkan/gfxstream_vk_device.cpp
+@@ -810,6 +810,7 @@ void gfxstream_vk_DestroyDevice(VkDevice device, const VkAllocationCallbacks* pA
+     VK_FROM_HANDLE(gfxstream_vk_device, gfxstream_device, device);
+ 
+     gfxstream::vk::FenceFeedback::destroy(device);
++    gfxstream::vk::AsyncBuffers::destroy(device);
+ 
+     vk_foreach_queue_safe(queue, &gfxstream_device->base) {
+         gfxstream_vk_queue_fini((struct gfxstream_vk_queue*)queue);
+diff --git a/src/gfxstream/guest/vulkan_enc/AsyncBuffers.cpp b/src/gfxstream/guest/vulkan_enc/AsyncBuffers.cpp
+new file mode 100644
+index 0000000..277f7fb
+--- /dev/null
++++ b/src/gfxstream/guest/vulkan_enc/AsyncBuffers.cpp
+@@ -0,0 +1,134 @@
++/*
++ * Copyright 2026 The Luzarix Authors
++ * SPDX-License-Identifier: MIT
++ */
++#include "AsyncBuffers.h"
++
++#include <cstdlib>
++#include <cstring>
++
++#include "VkEncoder.h"
++#include "gfxstream_vk_private.h"
++#include "util/log.h"
++#include "vk_util.h"
++
++#if defined(ANDROID)
++#include <sys/system_properties.h>
++#endif
++
++namespace gfxstream {
++namespace vk {
++
++namespace {
++
++// Creation and destruction of a device's state; rare, so one lock for every device.
++std::mutex sCreateLock;
++
++template <typename T>
++void append(std::string* out, const T& value) {
++    out->append(reinterpret_cast<const char*>(&value), sizeof(value));
++}
++
++}  // namespace
++
++bool AsyncBuffers::enabled() {
++    static const bool on = [] {
++        bool value = true;
++#if defined(ANDROID)
++        char prop[PROP_VALUE_MAX] = {};
++        if (__system_property_get("debug.luzarix.vk.async_objects", prop) > 0) {
++            value = strcmp(prop, "0") != 0;
++        } else
++#endif
++        {
++            const char* env = getenv("GFXSTREAM_VK_ASYNC_OBJECTS");
++            value = !env || strcmp(env, "0") != 0;
++        }
++        if (!value) mesa_logi("reply-less objects off by debug.luzarix.vk.async_objects");
++        return value;
++    }();
++    return on;
++}
++
++AsyncBuffers* AsyncBuffers::get(VkDevice device) {
++    VK_FROM_HANDLE(gfxstream_vk_device, dev, device);
++    if (!dev) return nullptr;
++    AsyncBuffers* state = dev->asyncBuffers.load(std::memory_order_acquire);
++    if (state) return state;
++    std::lock_guard<std::mutex> lock(sCreateLock);
++    state = dev->asyncBuffers.load(std::memory_order_acquire);
++    if (!state) {
++        state = new AsyncBuffers();
++        dev->asyncBuffers.store(state, std::memory_order_release);
++    }
++    return state;
++}
++
++void AsyncBuffers::destroy(VkDevice device) {
++    VK_FROM_HANDLE(gfxstream_vk_device, dev, device);
++    if (!dev) return;
++    std::lock_guard<std::mutex> lock(sCreateLock);
++    delete dev->asyncBuffers.exchange(nullptr, std::memory_order_acq_rel);
++}
++
++bool AsyncBuffers::key(const VkBufferCreateInfo& info, std::string* out) {
++    constexpr VkBufferCreateFlags kReplayFlags = VK_BUFFER_CREATE_DEVICE_ADDRESS_CAPTURE_REPLAY_BIT |
++                                                 VK_BUFFER_CREATE_DESCRIPTOR_BUFFER_CAPTURE_REPLAY_BIT_EXT;
++    if (info.flags & kReplayFlags) return false;
++    uint64_t usage2 = 0;
++    bool hasUsage2 = false;
++    for (auto* ext = static_cast<const VkBaseInStructure*>(info.pNext); ext; ext = ext->pNext) {
++        if (ext->sType != VK_STRUCTURE_TYPE_BUFFER_USAGE_FLAGS_2_CREATE_INFO) return false;
++        usage2 = reinterpret_cast<const VkBufferUsageFlags2CreateInfo*>(ext)->usage;
++        hasUsage2 = true;
++    }
++    out->clear();
++    append(out, info.flags);
++    append(out, info.size);
++    append(out, info.usage);
++    append(out, info.sharingMode);
++    append(out, hasUsage2);
++    append(out, usage2);
++    if (info.sharingMode == VK_SHARING_MODE_CONCURRENT && info.pQueueFamilyIndices) {
++        append(out, info.queueFamilyIndexCount);
++        out->append(reinterpret_cast<const char*>(info.pQueueFamilyIndices),
++                    info.queueFamilyIndexCount * sizeof(uint32_t));
++    }
++    return true;
++}
++
++bool AsyncBuffers::requirements(const std::string& key, VkMemoryRequirements* out) {
++    std::lock_guard<std::mutex> lock(mLock);
++    auto it = mRequirements.find(key);
++    if (it == mRequirements.end()) return false;
++    *out = it->second;
++    return true;
++}
++
++void AsyncBuffers::remember(const std::string& key, const VkMemoryRequirements& requirements) {
++    std::lock_guard<std::mutex> lock(mLock);
++    if (mRequirements.size() >= kMaxKinds) mRequirements.clear();
++    mRequirements[key] = requirements;
++}
++
++uint64_t AsyncBuffers::takeId(VkEncoder* enc, VkDevice device) {
++    std::lock_guard<std::mutex> lock(mLock);
++    if (mIds.empty()) {
++        uint64_t ids[kMaxBatch];
++        const uint32_t count = enc->vkReserveBufferIdsLUZARIX(device, mBatch, ids, true /* do lock */);
++        mIds.assign(ids, ids + count);
++        if (mBatch < kMaxBatch) mBatch *= 2;
++        if (mIds.empty()) return 0;
++    }
++    const uint64_t id = mIds.back();
++    mIds.pop_back();
++    return id;
++}
++
++void AsyncBuffers::returnId(uint64_t id) {
++    std::lock_guard<std::mutex> lock(mLock);
++    mIds.push_back(id);
++}
++
++}  // namespace vk
++}  // namespace gfxstream
+diff --git a/src/gfxstream/guest/vulkan_enc/AsyncBuffers.h b/src/gfxstream/guest/vulkan_enc/AsyncBuffers.h
+new file mode 100644
+index 0000000..8cdeea8
+--- /dev/null
++++ b/src/gfxstream/guest/vulkan_enc/AsyncBuffers.h
+@@ -0,0 +1,68 @@
++/*
++ * Copyright 2026 The Luzarix Authors
++ * SPDX-License-Identifier: MIT
++ */
++#pragma once
++
++#include <vulkan/vulkan.h>
++
++#include <cstdint>
++#include <mutex>
++#include <string>
++#include <unordered_map>
++#include <vector>
++
++namespace gfxstream {
++namespace vk {
++
++class VkEncoder;
++
++// Buffers created without a reply from the host (vulkanCapset::luzarixFeatures,
++// LUZARIX_VK_CAP_ASYNC_CREATE_BUFFER).
++//
++// The host reserves boxed VkBuffer handles for a device in batches (vkReserveBufferIdsLUZARIX, one call with
++// a reply); a buffer whose memory requirements are known is then created on one of them with
++// vkCreateBufferAsyncLUZARIX, which has no reply, and vkGetBufferMemoryRequirements is answered from a cache.
++// Vulkan makes the requirements a function of the creation parameters ("identical for all VkBuffer objects
++// created with the same combination of creation parameters specified in VkBufferCreateInfo and its pNext
++// chain"), so the first buffer of every kind is created with a reply (vkCreateBufferWithRequirementsGOOGLE)
++// and fills the cache. The host decodes a process's commands in its sequence-number order, so the buffer
++// exists on the host before any later command of any thread of the process uses it.
++//
++// Only buffers without external memory, opaque capture addresses or device-address capture replay take this
++// path. Off with the system property debug.luzarix.vk.async_objects=0 (read once per process).
++class AsyncBuffers {
++   public:
++    // Turned on (the property, read once).
++    static bool enabled();
++
++    // The device's state; created on first use.
++    static AsyncBuffers* get(VkDevice device);
++    // Frees the device's state; called before the device itself is destroyed (the host frees the ids
++    // still reserved with the device).
++    static void destroy(VkDevice device);
++
++    // The cache key of a buffer that may be created without a reply; false when it may not.
++    static bool key(const VkBufferCreateInfo& info, std::string* out);
++
++    bool requirements(const std::string& key, VkMemoryRequirements* out);
++    void remember(const std::string& key, const VkMemoryRequirements& requirements);
++
++    // A reserved id; refills from the host (with a reply) when none is left, in batches that grow with
++    // use. 0 when the host gave none.
++    uint64_t takeId(VkEncoder* enc, VkDevice device);
++    void returnId(uint64_t id);
++
++   private:
++    static constexpr uint32_t kFirstBatch = 8;
++    static constexpr uint32_t kMaxBatch = 128;
++    static constexpr size_t kMaxKinds = 1024;
++
++    std::mutex mLock;
++    std::vector<uint64_t> mIds;
++    uint32_t mBatch = kFirstBatch;
++    std::unordered_map<std::string, VkMemoryRequirements> mRequirements;
++};
++
++}  // namespace vk
++}  // namespace gfxstream
+diff --git a/src/gfxstream/guest/vulkan_enc/ResourceTracker.cpp b/src/gfxstream/guest/vulkan_enc/ResourceTracker.cpp
+index d55ee04..daca9f0 100644
+--- a/src/gfxstream/guest/vulkan_enc/ResourceTracker.cpp
++++ b/src/gfxstream/guest/vulkan_enc/ResourceTracker.cpp
+@@ -1549,6 +1549,18 @@ bool ResourceTracker::supportsAsyncQueueSubmit() const {
+     return mFeatureInfo.hasVulkanAsyncQueueSubmit;
+ }
+ 
++bool ResourceTracker::supportsAsyncAcquireImage() const {
++    return (mCaps.vulkanCapset.luzarixFeatures & LUZARIX_VK_CAP_ASYNC_ACQUIRE_IMAGE) &&
++           (streamFeatureBits & VULKAN_STREAM_FEATURE_QUEUE_SUBMIT_WITH_COMMANDS_BIT) &&
++           AsyncBuffers::enabled();
++}
++
++bool ResourceTracker::supportsAsyncCreateBuffer() const {
++    return (mCaps.vulkanCapset.luzarixFeatures & LUZARIX_VK_CAP_ASYNC_CREATE_BUFFER) &&
++           (streamFeatureBits & VULKAN_STREAM_FEATURE_QUEUE_SUBMIT_WITH_COMMANDS_BIT) &&
++           supportsCreateResourcesWithRequirements() && AsyncBuffers::enabled();
++}
++
+ bool ResourceTracker::supportsAsyncResets() const {
+     // A reply-less command is ordered before later commands from other guest threads only by
+     // the host's per-process seqno.
+@@ -5963,12 +5975,36 @@ VkResult ResourceTracker::on_vkCreateBuffer(void* context, VkResult, VkDevice de
+     }
+ #endif  // VK_USE_PLATFORM_FUCHSIA
+ 
+-    VkResult res;
++    VkResult res = VK_SUCCESS;
+     VkMemoryRequirements memReqs;
+ 
+-    if (supportsCreateResourcesWithRequirements()) {
++    // Luzarix (AsyncBuffers.h): a kind of buffer created before needs no reply from the host.
++    AsyncBuffers* asyncBuffers = nullptr;
++    std::string asyncKey;
++    if (supportsAsyncCreateBuffer() && !localExtBufCi.handleTypes && !pCapAddrCi && !pDevAddrCi &&
++        AsyncBuffers::key(localCreateInfo, &asyncKey)) {
++        asyncBuffers = AsyncBuffers::get(device);
++    }
++    bool createdAsync = false;
++    if (asyncBuffers && asyncBuffers->requirements(asyncKey, &memReqs)) {
++        const uint64_t id = asyncBuffers->takeId(enc, device);
++        if (id) {
++            *pBuffer = create_gfxstream_vk_buffer(device, pAllocator, id);
++            if (!*pBuffer) {
++                asyncBuffers->returnId(id);
++                return VK_ERROR_OUT_OF_HOST_MEMORY;
++            }
++            enc->vkCreateBufferAsyncLUZARIX(device, &localCreateInfo, pAllocator, id,
++                                            true /* do lock */);
++            createdAsync = true;
++        }
++    }
++
++    if (createdAsync) {
++    } else if (supportsCreateResourcesWithRequirements()) {
+         res = enc->vkCreateBufferWithRequirementsGOOGLE(device, &localCreateInfo, pAllocator,
+                                                         pBuffer, &memReqs, true /* do lock */);
++        if (res == VK_SUCCESS && asyncBuffers) asyncBuffers->remember(asyncKey, memReqs);
+     } else {
+         res =
+             enc->vkCreateBuffer(device, &localCreateInfo, pAllocator, pBuffer, true /* do lock */);
+diff --git a/src/gfxstream/guest/vulkan_enc/ResourceTracker.h b/src/gfxstream/guest/vulkan_enc/ResourceTracker.h
+index dee3386..1f5bd2f 100644
+--- a/src/gfxstream/guest/vulkan_enc/ResourceTracker.h
++++ b/src/gfxstream/guest/vulkan_enc/ResourceTracker.h
+@@ -581,6 +581,10 @@ class ResourceTracker {
+     VkDevice getDevice(VkCommandBuffer commandBuffer) const;
+     void resetCommandPoolStagingInfo(VkCommandPool commandPool);
+     bool supportsAsyncResets() const;
++    // Luzarix (vulkanCapset::luzarixFeatures, AsyncBuffers.h): reply-less image acquisition and buffer
++    // creation, ordered by the host's per-process seqno like the reply-less resets.
++    bool supportsAsyncAcquireImage() const;
++    bool supportsAsyncCreateBuffer() const;
+ 
+     // Fence feedback (FenceFeedback.h): a signal operation other than a submission with the feedback
+     // (sparse binding, image acquisition) leaves the fence's slot stale until the fence is reset.
+diff --git a/src/gfxstream/guest/vulkan_enc/VkEncoder.h.inl b/src/gfxstream/guest/vulkan_enc/VkEncoder.h.inl
+index 368533a..0fbcf79 100644
+--- a/src/gfxstream/guest/vulkan_enc/VkEncoder.h.inl
++++ b/src/gfxstream/guest/vulkan_enc/VkEncoder.h.inl
+@@ -12,3 +12,11 @@
+     #define POOL_CLEAR_INTERVAL 10
+     uint32_t encodeCount = 0;
+     uint32_t featureBits = 0;
++    // Luzarix commands (luzarix_async_encode_impl.cpp.inl).
++    void vkAcquireImageANDROIDAsyncLUZARIX(VkDevice device, VkImage image, int nativeFenceFd,
++                                           VkSemaphore semaphore, VkFence fence, uint32_t doLock);
++    uint32_t vkReserveBufferIdsLUZARIX(VkDevice device, uint32_t idCount, uint64_t* pIds,
++                                       uint32_t doLock);
++    void vkCreateBufferAsyncLUZARIX(VkDevice device, const VkBufferCreateInfo* pCreateInfo,
++                                    const VkAllocationCallbacks* pAllocator, uint64_t bufferId,
++                                    uint32_t doLock);
+diff --git a/src/gfxstream/guest/vulkan_enc/autogenerated/VkEncoder.cpp b/src/gfxstream/guest/vulkan_enc/autogenerated/VkEncoder.cpp
+index 466fc78..9f7c8be 100644
+--- a/src/gfxstream/guest/vulkan_enc/autogenerated/VkEncoder.cpp
++++ b/src/gfxstream/guest/vulkan_enc/autogenerated/VkEncoder.cpp
+@@ -12299,5 +12299,6 @@ void VkEncoder::vkResetEventAsyncGOOGLE(VkDevice device, VkEvent event, uint32_t
+ }
+ 
+ #endif
++#include "luzarix_async_encode_impl.cpp.inl"
+ }  // namespace vk
+ }  // namespace gfxstream
+diff --git a/src/gfxstream/guest/vulkan_enc/autogenerated/func_table.cpp b/src/gfxstream/guest/vulkan_enc/autogenerated/func_table.cpp
+index 2ec2e9e..a9360cf 100644
+--- a/src/gfxstream/guest/vulkan_enc/autogenerated/func_table.cpp
++++ b/src/gfxstream/guest/vulkan_enc/autogenerated/func_table.cpp
+@@ -2743,6 +2743,12 @@ VkResult gfxstream_vk_AcquireImageANDROID(VkDevice device, VkImage image, int na
+     VkResult vkAcquireImageANDROID_VkResult_return = (VkResult)0;
+     auto vkEnc = gfxstream::vk::ResourceTracker::getThreadLocalEncoder();
+     gfxstream::vk::ResourceTracker::get()->disarmFenceFeedback(fence);
++    if (gfxstream::vk::ResourceTracker::get()->supportsAsyncAcquireImage()) {
++        // Luzarix: no reply (the host only signals the semaphore and the fence).
++        vkEnc->vkAcquireImageANDROIDAsyncLUZARIX(device, image, nativeFenceFd, semaphore, fence,
++                                                 true /* do lock */);
++        return VK_SUCCESS;
++    }
+     vkAcquireImageANDROID_VkResult_return = vkEnc->vkAcquireImageANDROID(
+         device, image, nativeFenceFd, semaphore, fence, true /* do lock */);
+     return vkAcquireImageANDROID_VkResult_return;
+diff --git a/src/gfxstream/guest/vulkan_enc/gfxstream_vk_private.h b/src/gfxstream/guest/vulkan_enc/gfxstream_vk_private.h
+index c28089a..d33b04c 100644
+--- a/src/gfxstream/guest/vulkan_enc/gfxstream_vk_private.h
++++ b/src/gfxstream/guest/vulkan_enc/gfxstream_vk_private.h
+@@ -49,6 +49,7 @@
+ #include <utility>
+ #include <vector>
+ 
++#include "AsyncBuffers.h"
+ #include "FenceFeedback.h"
+ #include "HostVisibleMemoryVirtualization.h"
+ #include "VirtGpu.h"
+@@ -367,6 +368,9 @@ struct gfxstream_vk_device {
+     /* Fence status in guest memory (FenceFeedback.h), set up with the first fence. */
+     std::atomic<gfxstream::vk::FenceFeedback*> fenceFeedback{nullptr};
+     bool fenceFeedbackTried = false;
++
++    /* Buffers created without a reply (AsyncBuffers.h), set up with the first buffer. */
++    std::atomic<gfxstream::vk::AsyncBuffers*> asyncBuffers{nullptr};
+ };
+ VK_DEFINE_HANDLE_CASTS(gfxstream_vk_device, base.base, VkDevice, VK_OBJECT_TYPE_DEVICE)
+ GFXSTREAM_DECLARE_VK_OBJECT_DEVICE_ROOT(gfxstream_vk_device, VkDevice)
+diff --git a/src/gfxstream/guest/vulkan_enc/luzarix_async_encode_impl.cpp.inl b/src/gfxstream/guest/vulkan_enc/luzarix_async_encode_impl.cpp.inl
+new file mode 100644
+index 0000000..694085c
+--- /dev/null
++++ b/src/gfxstream/guest/vulkan_enc/luzarix_async_encode_impl.cpp.inl
+@@ -0,0 +1,99 @@
++/*
++ * Copyright 2026 The Luzarix Authors
++ * SPDX-License-Identifier: MIT
++ */
++// Luzarix commands (vulkanCapset::luzarixFeatures), included at the end of VkEncoder.cpp. Written by hand in
++// the shape of the generated encoders; the host decodes them the same way (host/gfxstream patch 0004).
++
++#define OP_vkAcquireImageANDROIDAsyncLUZARIX 299990001
++#define OP_vkReserveBufferIdsLUZARIX 299990002
++#define OP_vkCreateBufferAsyncLUZARIX 299990003
++
++void VkEncoder::vkAcquireImageANDROIDAsyncLUZARIX(VkDevice device, VkImage image, int nativeFenceFd,
++                                                  VkSemaphore semaphore, VkFence fence, uint32_t doLock) {
++    bool queueSubmitWithCommandsEnabled =
++        sFeatureBits & VULKAN_STREAM_FEATURE_QUEUE_SUBMIT_WITH_COMMANDS_BIT;
++    if (!queueSubmitWithCommandsEnabled && doLock) this->lock();
++    auto stream = mImpl->stream();
++    // Waits for the native fence and closes it, as the call with a reply does; the host gets no fd.
++    int local_nativeFenceFd = nativeFenceFd;
++    sResourceTracker->unwrap_vkAcquireImageANDROID_nativeFenceFd(nativeFenceFd, &local_nativeFenceFd);
++    local_nativeFenceFd = -1;
++    size_t count = 0;
++    count += 2 * 8;
++    count += sizeof(int);
++    count += 2 * 8;
++    uint8_t* streamPtr = reservePacket(stream, OP_vkAcquireImageANDROIDAsyncLUZARIX, count,
++                                       queueSubmitWithCommandsEnabled);
++    writeStreamVal(&streamPtr, gfxstream_vk_device_to_host_u64(device));
++    writeStreamVal(&streamPtr, gfxstream_vk_image_to_host_u64(image));
++    writeStreamBytes(&streamPtr, &local_nativeFenceFd, sizeof(int));
++    writeStreamVal(&streamPtr, gfxstream_vk_semaphore_to_host_u64(semaphore));
++    writeStreamVal(&streamPtr, gfxstream_vk_fence_to_host_u64(fence));
++    stream->flush();
++    clearPoolIfNeeded(&encodeCount, mImpl->pool(), stream);
++    if (!queueSubmitWithCommandsEnabled && doLock) this->unlock();
++}
++
++uint32_t VkEncoder::vkReserveBufferIdsLUZARIX(VkDevice device, uint32_t idCount, uint64_t* pIds,
++                                              uint32_t doLock) {
++    bool queueSubmitWithCommandsEnabled =
++        sFeatureBits & VULKAN_STREAM_FEATURE_QUEUE_SUBMIT_WITH_COMMANDS_BIT;
++    if (!queueSubmitWithCommandsEnabled && doLock) this->lock();
++    auto stream = mImpl->stream();
++    size_t count = 0;
++    count += 8;
++    count += sizeof(uint32_t);
++    uint8_t* streamPtr =
++        reservePacket(stream, OP_vkReserveBufferIdsLUZARIX, count, queueSubmitWithCommandsEnabled);
++    writeStreamVal(&streamPtr, gfxstream_vk_device_to_host_u64(device));
++    writeStreamBytes(&streamPtr, &idCount, sizeof(uint32_t));
++    uint32_t reservedCount = 0;
++    stream->read(&reservedCount, sizeof(uint32_t));
++    for (uint32_t i = 0; i < reservedCount; ++i) {
++        uint64_t id = 0;
++        stream->read(&id, sizeof(uint64_t));
++        // The host never sends more than asked; extra ids would only be read to keep the stream in step.
++        if (i < idCount) pIds[i] = id;
++    }
++    clearPoolIfNeeded(&encodeCount, mImpl->pool(), stream);
++    if (!queueSubmitWithCommandsEnabled && doLock) this->unlock();
++    return reservedCount < idCount ? reservedCount : idCount;
++}
++
++void VkEncoder::vkCreateBufferAsyncLUZARIX(VkDevice device, const VkBufferCreateInfo* pCreateInfo,
++                                           const VkAllocationCallbacks* pAllocator, uint64_t bufferId,
++                                           uint32_t doLock) {
++    (void)pAllocator;
++    bool queueSubmitWithCommandsEnabled =
++        sFeatureBits & VULKAN_STREAM_FEATURE_QUEUE_SUBMIT_WITH_COMMANDS_BIT;
++    if (!queueSubmitWithCommandsEnabled && doLock) this->lock();
++    auto stream = mImpl->stream();
++    auto pool = mImpl->pool();
++    VkBufferCreateInfo* local_pCreateInfo = nullptr;
++    if (pCreateInfo) {
++        local_pCreateInfo = (VkBufferCreateInfo*)pool->alloc(sizeof(const VkBufferCreateInfo));
++        deepcopy_VkBufferCreateInfo(pool, VK_STRUCTURE_TYPE_MAX_ENUM, pCreateInfo,
++                                    (VkBufferCreateInfo*)(local_pCreateInfo));
++    }
++    if (local_pCreateInfo) {
++        transform_tohost_VkBufferCreateInfo(sResourceTracker,
++                                            (VkBufferCreateInfo*)(local_pCreateInfo));
++    }
++    size_t count = 0;
++    count += 8;
++    count_VkBufferCreateInfo(sFeatureBits, VK_STRUCTURE_TYPE_MAX_ENUM,
++                             (VkBufferCreateInfo*)(local_pCreateInfo), &count);
++    count += 8;                 // pAllocator, always null on the wire
++    count += sizeof(uint64_t);  // the reserved id
++    uint8_t* streamPtr =
++        reservePacket(stream, OP_vkCreateBufferAsyncLUZARIX, count, queueSubmitWithCommandsEnabled);
++    writeStreamVal(&streamPtr, gfxstream_vk_device_to_host_u64(device));
++    reservedmarshal_VkBufferCreateInfo(stream, VK_STRUCTURE_TYPE_MAX_ENUM,
++                                       (VkBufferCreateInfo*)(local_pCreateInfo), &streamPtr);
++    putBe64WithStreamPtr(&streamPtr, 0);
++    writeStreamBytes(&streamPtr, &bufferId, sizeof(uint64_t));
++    stream->flush();
++    clearPoolIfNeeded(&encodeCount, mImpl->pool(), stream);
++    if (!queueSubmitWithCommandsEnabled && doLock) this->unlock();
++}
+diff --git a/src/gfxstream/guest/vulkan_enc/meson.build b/src/gfxstream/guest/vulkan_enc/meson.build
+index 3b86cdf..eacdf94 100644
+--- a/src/gfxstream/guest/vulkan_enc/meson.build
++++ b/src/gfxstream/guest/vulkan_enc/meson.build
+@@ -23,6 +23,7 @@ gfxstream_vk_entrypoints = custom_target(
+ )
+ 
+ files_lib_vulkan_enc = files(
++    'AsyncBuffers.cpp',
+     'CommandBufferStagingStream.cpp',
+     'DescriptorSetVirtualization.cpp',
+     'FenceFeedback.cpp',
+diff --git a/src/virtio/virtio-gpu/virtgpu_gfxstream_protocol.h b/src/virtio/virtio-gpu/virtgpu_gfxstream_protocol.h
+index 04ed90e..85bd8fd 100644
+--- a/src/virtio/virtio-gpu/virtgpu_gfxstream_protocol.h
++++ b/src/virtio/virtio-gpu/virtgpu_gfxstream_protocol.h
+@@ -112,8 +112,16 @@ struct vulkanCapset {
+     // The host decodes vkResetFencesAsyncGOOGLE, vkResetCommandPoolAsyncGOOGLE,
+     // vkResetDescriptorPoolAsyncGOOGLE, and vkResetEventAsyncGOOGLE (reply-less resets).
+     uint32_t hasAsyncResets;
++    // Luzarix: bits of LUZARIX_VK_CAP_*; the host decodes the commands of every bit it sets.
++    uint32_t luzarixFeatures;
+ };
+ 
++// vkAcquireImageANDROIDAsyncLUZARIX: image acquisition without a reply.
++#define LUZARIX_VK_CAP_ASYNC_ACQUIRE_IMAGE (1u << 0)
++// vkReserveBufferIdsLUZARIX + vkCreateBufferAsyncLUZARIX: buffers created without a reply, on handles
++// the host reserved for the device beforehand.
++#define LUZARIX_VK_CAP_ASYNC_CREATE_BUFFER (1u << 1)
++
+ struct magmaCapset {
+     uint32_t protocolVersion;
+     // ASG Ring Parameters

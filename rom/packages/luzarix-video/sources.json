@@ -1,0 +1,126 @@
+{
+  "comment": "What build_video.sh compiles against: headers and AIDL files of Android's own sources (Apache-2.0). An archive's gzip may differ from download to download, so its tar is checked. `python3 sources.py`.",
+  "tag": "android-17.0.0_r1",
+  "archives": [
+    {
+      "file": "frameworks-av-media-codec2.tar.gz",
+      "url": "https://android.googlesource.com/platform/frameworks/av/+archive/475269ec44acec82792be6b01fb8e16357d4d2c8/media/codec2.tar.gz",
+      "tar_sha256": "c003075eb9cecac4d7936b92b035b2bcc389520b76927db976da39f3a1bbfd42",
+      "to": "av/media/codec2"
+    },
+    {
+      "file": "frameworks-av-media-module-foundation.tar.gz",
+      "url": "https://android.googlesource.com/platform/frameworks/av/+archive/475269ec44acec82792be6b01fb8e16357d4d2c8/media/module/foundation.tar.gz",
+      "tar_sha256": "95d3166923768d1fff77b5bfb4461a002188f8959a110d2ce504594644fabcbc",
+      "to": "av/media/module/foundation"
+    },
+    {
+      "file": "frameworks-av-media-module-bufferpool.tar.gz",
+      "url": "https://android.googlesource.com/platform/frameworks/av/+archive/475269ec44acec82792be6b01fb8e16357d4d2c8/media/module/bufferpool.tar.gz",
+      "tar_sha256": "a61f6b9b5e68ba64d72ae76fa4dc659bacaff68f20a4437c59a8685f8c120bf7",
+      "to": "av/media/module/bufferpool"
+    },
+    {
+      "file": "system-core-libutils.tar.gz",
+      "url": "https://android.googlesource.com/platform/system/core/+archive/545d2487e38192a2ce25040897ced877cf6b4f53/libutils.tar.gz",
+      "tar_sha256": "8b31f7cd992d9b6ddcd27f25df34833ca3995181c3d8f6a09555b7eecd3f640c",
+      "to": "core/libutils"
+    },
+    {
+      "file": "system-core-libcutils.tar.gz",
+      "url": "https://android.googlesource.com/platform/system/core/+archive/545d2487e38192a2ce25040897ced877cf6b4f53/libcutils.tar.gz",
+      "tar_sha256": "aeedc0f557e851140fda83393ff9bcc9a546aba92f804425b1fb4668d2a71bab",
+      "to": "core/libcutils"
+    },
+    {
+      "file": "system-core-libsystem.tar.gz",
+      "url": "https://android.googlesource.com/platform/system/core/+archive/545d2487e38192a2ce25040897ced877cf6b4f53/libsystem.tar.gz",
+      "tar_sha256": "adc40c16f211ace8fc1299ce2ebca89e1704d01292d4f30536f2f505edd6a7f3",
+      "to": "core/libsystem"
+    },
+    {
+      "file": "system-libbase-include.tar.gz",
+      "url": "https://android.googlesource.com/platform/system/libbase/+archive/fef4173e19d97cd4b4fc09a06bccbf800d0d3937/include.tar.gz",
+      "tar_sha256": "6f4fde0344c0b340832b00024214390e2aacb1e0b3bcbac46bc20c52e414d0d1",
+      "to": "libbase/include"
+    },
+    {
+      "file": "system-libfmq-include.tar.gz",
+      "url": "https://android.googlesource.com/platform/system/libfmq/+archive/d525961b46fbebd138018a102e4ab983c9582045/include.tar.gz",
+      "tar_sha256": "5b6d11dca535ee9c7f766bda36fbb20e10bed6e2891b50ab4404e7d6bf658222",
+      "to": "libfmq/include"
+    },
+    {
+      "file": "system-logging-liblog.tar.gz",
+      "url": "https://android.googlesource.com/platform/system/logging/+archive/d35ba620451b28512f46ebb5421f783fd77968d5/liblog.tar.gz",
+      "tar_sha256": "516684c39724807426c09d85acadd8c4c2a16a170bea2671a3963f1a2acc6c5c",
+      "to": "logging/liblog"
+    },
+    {
+      "file": "hardware-interfaces-media-c2.tar.gz",
+      "url": "https://android.googlesource.com/platform/hardware/interfaces/+archive/0162af698935100a590b7359581ac8b1b80693e5/media/c2.tar.gz",
+      "tar_sha256": "e4f873e51394a1ab351e0bc62fb6e996fa11373e653ca2008b90851cb8b2cc05",
+      "to": "interfaces/media/c2"
+    },
+    {
+      "file": "hardware-interfaces-media-bufferpool-aidl.tar.gz",
+      "url": "https://android.googlesource.com/platform/hardware/interfaces/+archive/0162af698935100a590b7359581ac8b1b80693e5/media/bufferpool/aidl.tar.gz",
+      "tar_sha256": "ef130af0c684c3549935eb076a4762dd311d26f7e0aee0b49ded4d063c94973a",
+      "to": "interfaces/media/bufferpool/aidl"
+    },
+    {
+      "file": "hardware-interfaces-common.tar.gz",
+      "url": "https://android.googlesource.com/platform/hardware/interfaces/+archive/0162af698935100a590b7359581ac8b1b80693e5/common.tar.gz",
+      "tar_sha256": "b20056198f8991a5623469baf6bfb1bff6bc04d8b687ff3ae851a4c505cd8fce",
+      "to": "interfaces/common"
+    },
+    {
+      "file": "hardware-interfaces-graphics-common-aidl.tar.gz",
+      "url": "https://android.googlesource.com/platform/hardware/interfaces/+archive/0162af698935100a590b7359581ac8b1b80693e5/graphics/common/aidl.tar.gz",
+      "tar_sha256": "d336e25921891b9ced005733af5ae0ca7e6e371900a76179163bba470e1a255e",
+      "to": "interfaces/graphics/common/aidl"
+    },
+    {
+      "file": "hardware-libhardware-include_all.tar.gz",
+      "url": "https://android.googlesource.com/platform/hardware/libhardware/+archive/97ee3e33ec5ba48c0eca8341ed377ac4497a0678/include_all.tar.gz",
+      "tar_sha256": "426e6e92723556227b6d9b9185e1e2075f804960c387cbb8f9266a5c9793683e",
+      "to": "libhardware"
+    },
+    {
+      "file": "frameworks-native-libs-nativewindow.tar.gz",
+      "url": "https://android.googlesource.com/platform/frameworks/native/+archive/ae266dcb706d083868578cfedce381ef44488a07/libs/nativewindow.tar.gz",
+      "tar_sha256": "63bb12201aa31c8515fa02562f8dd9734abf8c0aaf1dfda4699ee2c17fb28c4c",
+      "to": "native/libs/nativewindow"
+    },
+    {
+      "file": "frameworks-native-libs-nativebase.tar.gz",
+      "url": "https://android.googlesource.com/platform/frameworks/native/+archive/ae266dcb706d083868578cfedce381ef44488a07/libs/nativebase.tar.gz",
+      "tar_sha256": "7614e22b6ddc950b08e6822ae543a586e9f88ec366feb3417345ea5a1586e6e7",
+      "to": "native/libs/nativebase"
+    },
+    {
+      "file": "frameworks-native-libs-ui.tar.gz",
+      "url": "https://android.googlesource.com/platform/frameworks/native/+archive/ae266dcb706d083868578cfedce381ef44488a07/libs/ui.tar.gz",
+      "tar_sha256": "fb0adee0557cc87f0e006d9f2a4ca0f31ad404a6e1cd3d263af53d115530a1d3",
+      "to": "native/libs/ui"
+    },
+    {
+      "file": "frameworks-native-libs-arect.tar.gz",
+      "url": "https://android.googlesource.com/platform/frameworks/native/+archive/ae266dcb706d083868578cfedce381ef44488a07/libs/arect.tar.gz",
+      "tar_sha256": "05ae8f59dca3f41c571a7c75e3b0309c3c66324a3f8349e5041efa1e91087a2e",
+      "to": "native/libs/arect"
+    },
+    {
+      "file": "frameworks-native-libs-binder-ndk.tar.gz",
+      "url": "https://android.googlesource.com/platform/frameworks/native/+archive/ae266dcb706d083868578cfedce381ef44488a07/libs/binder/ndk.tar.gz",
+      "tar_sha256": "73fdb3e7a595ee001c7b0ab9b580e06119d25c49d6105207b11f29d9234fb67b",
+      "to": "native/libs/binder/ndk"
+    }
+  ],
+  "build_tools": {
+    "file": "build-tools_r37_linux.zip",
+    "url": "https://dl.google.com/android/repository/build-tools_r37_linux.zip",
+    "sha256": "01af179347cbcd9c208b7f8171f7b21f6dd1d2f85bcd15e88caa51d5d7b86060",
+    "member": "android-37.0/aidl"
+  }
+}

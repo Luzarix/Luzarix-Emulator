@@ -1,0 +1,185 @@
+{
+  "about": "Curated for the modem simulator: the nationwide networks (own radio network, national coverage) a random operator of these countries is chosen from; other countries use the catalog heuristic. `rats` corrects the catalog where its band list misses a generation the network runs (LTE of Belarus over beCloud) or keeps one it has switched off (US 2G / 3G). `apns`: the internet APN of an operator (default `internet`). `names`: the network name a phone shows (else the brand).",
+  "countries": {
+    "AM": [
+      "28301",
+      "28305",
+      "28310"
+    ],
+    "AZ": [
+      "40001",
+      "40002",
+      "40004"
+    ],
+    "BR": [
+      "72402",
+      "72405",
+      "72406"
+    ],
+    "BY": [
+      "25701",
+      "25702",
+      "25704"
+    ],
+    "CA": [
+      "302220",
+      "302610",
+      "302720"
+    ],
+    "CN": [
+      "46000",
+      "46001",
+      "46011"
+    ],
+    "DE": [
+      "26201",
+      "26202",
+      "26203"
+    ],
+    "ES": [
+      "21401",
+      "21403",
+      "21404",
+      "21407"
+    ],
+    "FR": [
+      "20801",
+      "20810",
+      "20815",
+      "20820"
+    ],
+    "GB": [
+      "23410",
+      "23415",
+      "23420",
+      "23430"
+    ],
+    "GE": [
+      "28201",
+      "28202",
+      "28204"
+    ],
+    "IT": [
+      "22201",
+      "22210",
+      "22250",
+      "22288"
+    ],
+    "JP": [
+      "44010",
+      "44020",
+      "44050"
+    ],
+    "KG": [
+      "43701",
+      "43705",
+      "43709"
+    ],
+    "KR": [
+      "45005",
+      "45006",
+      "45008"
+    ],
+    "KZ": [
+      "40101",
+      "40102",
+      "40107",
+      "40177"
+    ],
+    "MD": [
+      "25901",
+      "25902"
+    ],
+    "PL": [
+      "26001",
+      "26002",
+      "26003",
+      "26006"
+    ],
+    "RU": [
+      "25001",
+      "25002",
+      "25020",
+      "25099"
+    ],
+    "TR": [
+      "28601",
+      "28602",
+      "28603"
+    ],
+    "UA": [
+      "25501",
+      "25503",
+      "25506"
+    ],
+    "US": [
+      "310260",
+      "310410",
+      "311480"
+    ],
+    "UZ": [
+      "43404",
+      "43405",
+      "43407"
+    ]
+  },
+  "rats": {
+    "25701": [
+      "gsm",
+      "umts",
+      "lte"
+    ],
+    "25702": [
+      "gsm",
+      "umts",
+      "lte"
+    ],
+    "25704": [
+      "gsm",
+      "umts",
+      "lte"
+    ],
+    "40177": [
+      "gsm",
+      "umts",
+      "lte"
+    ],
+    "310260": [
+      "lte",
+      "nr"
+    ],
+    "310410": [
+      "lte",
+      "nr"
+    ],
+    "311480": [
+      "lte",
+      "nr"
+    ]
+  },
+  "apns": {
+    "25001": "internet.mts.ru",
+    "25002": "internet",
+    "25020": "internet.tele2.ru",
+    "25099": "internet.beeline.ru",
+    "310260": "fast.t-mobile.com",
+    "310410": "nxtgenphone",
+    "311480": "vzwinternet",
+    "26201": "internet.telekom",
+    "26202": "web.vodafone.de",
+    "26203": "internet",
+    "20801": "orange",
+    "20810": "sl2sfr",
+    "20815": "free",
+    "20820": "ebouygtel.com",
+    "46000": "cmnet",
+    "46001": "3gnet",
+    "46011": "ctnet"
+  },
+  "names": {
+    "25001": "MTS RUS",
+    "25002": "MegaFon",
+    "25020": "Tele2",
+    "25099": "Beeline"
+  }
+}

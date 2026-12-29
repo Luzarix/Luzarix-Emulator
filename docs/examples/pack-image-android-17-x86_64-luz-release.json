@@ -1,0 +1,87 @@
+{
+  "$schema": "../pack.schema.json",
+  "luz_pack": "1.2",
+  "id": "android-17-x86_64-luz",
+  "kind": "image",
+  "version": "2026.12.6",
+  "description": "Example: an image as a release carries it (ADR 0028): names relative to the manifest, zstd, super in two parts.",
+  "platform": {
+    "arch": "x86_64"
+  },
+  "lvb": {
+    "major": 1,
+    "minor_min": 1,
+    "minor_max": 1
+  },
+  "requires": {
+    "runtime": "0.1.0"
+  },
+  "android": {
+    "version": "17",
+    "api_level": 37,
+    "variant": "none",
+    "source": {
+      "branch": "aosp-android-latest-release",
+      "target": "aosp_cf_x86_64_only_phone-userdebug",
+      "build_id": "EXAMPLE.000000"
+    },
+    "signed_with": "luzarix.emulator.platform-keys",
+    "features": ["layers"]
+  },
+  "files": [
+    {
+      "path": "kernel",
+      "role": "kernel",
+      "url": "android-17-x86_64-luz-2026.12.6.kernel",
+      "sha256": "6923dd1bc0460082c5d55a831908c24a282860b7f1cd6c2b79cf1bc8857c639c",
+      "size_bytes": 17825792
+    },
+    {
+      "path": "vendor_ramdisk",
+      "role": "initramfs",
+      "url": "android-17-x86_64-luz-2026.12.6.vendor_ramdisk.zst",
+      "sha256": "9752c38a9065f7646ffaac3621d1fa2f7dbe726c7e12e511eac7fdb14d4e2a24",
+      "size_bytes": 9437184,
+      "compression": "zstd",
+      "download": {
+        "sha256": "1f3d0c3ad4b6b7e5a3a7b1c1e0f2f6b1e9d8c7b6a5f4e3d2c1b0a9f8e7d6c5b4",
+        "size_bytes": 4194304
+      }
+    },
+    {
+      "path": "img/super.img",
+      "role": "super",
+      "url": "android-17-x86_64-luz-2026.12.6.super.img.zst",
+      "sha256": "73d1b1b1bc1dabfb97f216d897b7968e44b06457920f00f2dc6c1ed3be25ad4c",
+      "size_bytes": 4294967296,
+      "compression": "zstd",
+      "download": {
+        "sha256": "0d6b6d4c2a9f8e7d6c5b4a3f2e1d0c9b8a7f6e5d4c3b2a1f0e9d8c7b6a5f4e3d",
+        "size_bytes": 2147483648,
+        "parts": [
+          {
+            "url": "android-17-x86_64-luz-2026.12.6.super.img.zst.001",
+            "sha256": "2c5b4a3f2e1d0c9b8a7f6e5d4c3b2a1f0e9d8c7b6a5f4e3d2c1b0a9f8e7d6c5b",
+            "size_bytes": 2040109465
+          },
+          {
+            "url": "android-17-x86_64-luz-2026.12.6.super.img.zst.002",
+            "sha256": "3d6c5b4a3f2e1d0c9b8a7f6e5d4c3b2a1f0e9d8c7b6a5f4e3d2c1b0a9f8e7d6c",
+            "size_bytes": 107374183
+          }
+        ]
+      }
+    }
+  ],
+  "licenses": [
+    {
+      "spdx": "Apache-2.0",
+      "components": ["AOSP userspace"]
+    },
+    {
+      "spdx": "GPL-2.0-only",
+      "components": ["Linux kernel"],
+      "sources_url": "https://github.com/Luzarix/Luzarix-Emulator/releases/download/v0.1.0/android-17-x86_64-luz-2026.12.6.sources.tar.zst"
+    }
+  ]
+}

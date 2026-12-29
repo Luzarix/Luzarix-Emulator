@@ -1,0 +1,59 @@
+[
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 1, "method": "session.hello", "params": {
+    "client": "panel/1.0", "versions": ["1.9"], "events": ["proxy.changed"] } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 1, "result": {
+    "version": "1.9", "server": "luzd/0.1.0", "client": "panel",
+    "methods": ["session.hello", "proxies.list", "proxies.add", "proxies.import", "proxies.update", "proxies.delete",
+      "proxies.check", "proxies.rotate"], "events": ["proxy.changed"] } } },
+
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 2, "method": "proxies.add", "params": {
+    "url": "socks5://user:password@192.0.2.10:1080", "name": "Berlin",
+    "rotate_url": "https://provider.example/rotate?key=0000" } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "method": "proxy.changed", "params": {} } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 2, "result": {
+    "id": "6f1c2a7e-3b9d-4e15-9a0c-2d4b8e7f1a35", "name": "Berlin", "kind": "socks5", "host": "192.0.2.10", "port": 1080,
+    "username": "user", "has_password": true, "can_rotate": true, "devices": [] } } },
+
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 3, "method": "proxies.import", "params": {
+    "text": "# from the provider\n192.0.2.11:3128:user:password\nuser:password@192.0.2.10:1080\nnot a proxy", "kind": "http" } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 3, "result": {
+    "added": [ { "id": "0b7d9f20-55aa-4c1e-8a77-1f2e3d4c5b6a", "kind": "http", "host": "192.0.2.11", "port": 3128,
+      "username": "user", "has_password": true, "can_rotate": false, "devices": [] } ],
+    "skipped": [ { "line": 3, "reason": "it is in the list already", "listed": "6f1c2a7e-3b9d-4e15-9a0c-2d4b8e7f1a35" },
+      { "line": 4, "reason": "it is not `host:port`" } ] } } },
+
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 4, "method": "proxies.check", "params": {
+    "proxy": "6f1c2a7e-3b9d-4e15-9a0c-2d4b8e7f1a35" } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 4, "result": { "ok": true, "checked_at_ms": 1798000000000,
+    "latency_ms": 85, "exit_ip": "198.51.100.7", "country": "DE", "city": "Berlin", "time_zone": "Europe/Berlin",
+    "location": { "latitude": 52.52, "longitude": 13.41 }, "network": "AS64500 Example Networks", "system": "linux", "udp": true } } },
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 5, "method": "proxies.check", "params": {
+    "url": "http://192.0.2.12:3128", "service": "https://ip.example/" } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 5, "result": { "ok": false, "checked_at_ms": 1798000000000,
+    "udp": false, "error": "the proxy does not answer" } } },
+
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 6, "method": "proxies.update", "params": {
+    "proxy": "0b7d9f20-55aa-4c1e-8a77-1f2e3d4c5b6a", "name": "Office", "url": "http://user@192.0.2.13:3128" } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 6, "result": {
+    "id": "0b7d9f20-55aa-4c1e-8a77-1f2e3d4c5b6a", "name": "Office", "kind": "http", "host": "192.0.2.13", "port": 3128,
+    "username": "user", "has_password": true, "can_rotate": false,
+    "devices": ["5f0c1f6e-3d0a-4b7e-9c55-0d5f5a0b8f11"] } } },
+
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 7, "method": "proxies.delete", "params": {
+    "proxy": "0b7d9f20-55aa-4c1e-8a77-1f2e3d4c5b6a" } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 7, "error": { "code": -32009,
+    "message": "devices use the proxy; with `detach` the stopped ones connect directly from then on",
+    "data": { "kind": "conflict", "retryable": false, "detail": "5f0c1f6e-3d0a-4b7e-9c55-0d5f5a0b8f11" } } } },
+
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 8, "method": "proxies.rotate", "params": {
+    "proxy": "6f1c2a7e-3b9d-4e15-9a0c-2d4b8e7f1a35" } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 8, "result": { "ok": true, "checked_at_ms": 1798000060000,
+    "latency_ms": 92, "exit_ip": "198.51.100.41", "country": "DE", "udp": true } } },
+
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 9, "method": "proxies.list" } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 9, "result": { "proxies": [
+    { "id": "6f1c2a7e-3b9d-4e15-9a0c-2d4b8e7f1a35", "name": "Berlin", "kind": "socks5", "host": "192.0.2.10", "port": 1080,
+      "username": "user", "has_password": true, "can_rotate": true, "devices": [],
+      "last_check": { "ok": true, "checked_at_ms": 1798000060000, "latency_ms": 92, "exit_ip": "198.51.100.41",
+        "country": "DE", "exit_lasts_s": 1200, "udp": true } } ] } } }
+]

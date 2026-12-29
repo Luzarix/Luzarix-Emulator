@@ -1,0 +1,38 @@
+[
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": "g1", "method": "session.hello", "params": {
+    "client": "luzarix-manager/0.3.0", "versions": ["1.3", "1.4"], "events": ["device.graphics", "device.state"] } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": "g1", "result": {
+    "version": "1.4", "server": "luzd/0.1.0", "client": "luzarix-manager",
+    "methods": ["session.hello", "host.check", "devices.start", "devices.get"],
+    "events": ["device.graphics", "device.state"] } } },
+
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": "g2", "method": "host.check", "params": {} } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": "g2", "result": {
+    "checked_at_ms": 1796421400000,
+    "checks": [
+      { "id": "hypervisor.present", "status": "ok", "message": "WHvCapabilityCodeHypervisorPresent = 1" },
+      { "id": "hypervisor.functional", "status": "ok",
+        "message": "partition + 1 vCPU set up in 2100 us; 20000 port exits, 2900 ns per exit round trip; HLT reached" },
+      { "id": "gpu.vulkan", "status": "ok",
+        "message": "NVIDIA GeForce GTX 1660 renders the devices (driver 610.88, Vulkan 1.4.341)" }
+    ],
+    "gpu": { "tier": "vulkan", "reason": "NVIDIA GeForce GTX 1660 (discrete)",
+      "gpus": [ { "name": "NVIDIA GeForce GTX 1660", "kind": "discrete", "vendor_id": 4318, "device_id": 8580,
+        "driver": "610.88", "vulkan": "1.4.341", "luid": "0x13124", "texture_frames": true } ],
+      "chosen": 0, "probe": { "ok": true, "ms": 968, "cached": false } },
+    "encoders": [ { "codec": "hevc", "name": "NVIDIA HEVC Encoder MFT", "hardware": true },
+      { "codec": "h264", "name": "NVIDIA H.264 Encoder MFT", "hardware": true } ] } } },
+
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": "g3", "method": "devices.start",
+    "params": { "device": "Laptop phone" } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": "g3", "result": {
+    "id": "7c9e6679-7425-40de-944b-e07fc1f90ae7", "name": "Laptop phone", "creator": "luzarix-manager",
+    "created_at_ms": 1796421000000, "config": { "luz_config": "1.3", "profile": "testing",
+      "image": { "id": "android-17-x86_64-luz" }, "gpu": { "mode": "auto" } },
+    "state": "starting", "adb_port": 7101, "started_by": "luzarix-manager" } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "method": "device.graphics", "params": {
+    "device": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+    "graphics": { "requested": "auto", "mode": "guest-cpu",
+      "reason": "Intel(R) UHD Graphics 620: a device start failed: crosvm ended with code 1: vkCreateDevice failed",
+      "fallback": "Intel(R) UHD Graphics 620: a device start failed: crosvm ended with code 1: vkCreateDevice failed" } } } }
+]

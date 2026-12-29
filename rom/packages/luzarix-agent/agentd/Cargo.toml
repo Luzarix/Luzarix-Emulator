@@ -1,0 +1,25 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+# luzarix-agentd: the native part of luzarix-agent (ADR 0003), a root daemon in the guest on vsock 9900.
+# Built for the guest as a static musl binary (x86_64 now, aarch64 with the arm64 image); own workspace.
+[package]
+name = "luzarix-agentd"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[dependencies]
+hmac = "0.12"
+libc = "0.2"
+serde_json = "1"
+sha2 = "0.10"
+
+[workspace]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

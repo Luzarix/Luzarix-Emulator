@@ -1,0 +1,555 @@
+From 6f0659a4e7a38040d39dd6602e55af32befcdda1 Mon Sep 17 00:00:00 2001
+From: The Luzarix Authors <noreply@luzarix.invalid>
+Date: Thu, 24 Dec 2026 07:42:47 +0200
+Subject: [PATCH] Luzarix 0022: a snapshot leaves out memory that is zero, and
+ several processors pack and unpack it (Windows)
+
+Windows does not say which pages of a section are in use, so all of them are looked at; zeros are left out and
+their pages given back. The rest is compressed in pieces of 1 MiB. One set of threads does the whole work: a set for
+every few pieces, and for every small hole, spent its time waiting on a busy computer (2 GB: 20 to 46 s, now 1.3 to 3).
+---
+ base/src/sys/windows/mod.rs               |   2 +
+ base/src/sys/windows/zero_pages.rs        |  67 +++++++
+ vm_memory/src/guest_memory.rs             |  56 ++++--
+ vm_memory/src/guest_memory/packed.rs      | 210 ++++++++++++++++++++++
+ vm_memory/src/guest_memory/sys/windows.rs |  59 +++++-
+ 5 files changed, 376 insertions(+), 18 deletions(-)
+ create mode 100644 base/src/sys/windows/zero_pages.rs
+ create mode 100644 vm_memory/src/guest_memory/packed.rs
+
+diff --git a/base/src/sys/windows/mod.rs b/base/src/sys/windows/mod.rs
+index de2b5ef..657afac 100644
+--- a/base/src/sys/windows/mod.rs
++++ b/base/src/sys/windows/mod.rs
+@@ -39,6 +39,7 @@ mod wait;
+ pub mod thread;
+ 
+ mod write_zeroes;
++mod zero_pages;
+ 
+ pub use async_wait_for_single_object::async_wait_for_single_object;
+ pub use console::*;
+@@ -66,6 +67,7 @@ pub use system_info::number_of_online_cores;
+ pub use system_info::pagesize;
+ pub use system_info::set_thread_name;
+ pub use terminal::*;
++pub use zero_pages::release_if_zero;
+ use winapi::shared::minwindef::DWORD;
+ pub(crate) use write_zeroes::file_write_zeroes_at;
+ 
+diff --git a/base/src/sys/windows/zero_pages.rs b/base/src/sys/windows/zero_pages.rs
+new file mode 100644
+index 0000000..6c952d3
+--- /dev/null
++++ b/base/src/sys/windows/zero_pages.rs
+@@ -0,0 +1,67 @@
++// Copyright 2026 The Luzarix Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++//! Memory of a section that holds nothing (Luzarix).
++
++use winapi::um::memoryapi::VirtualAlloc;
++use winapi::um::memoryapi::VirtualUnlock;
++use winapi::um::winnt::MEM_RESET;
++use winapi::um::winnt::PAGE_READWRITE;
++
++/// Looks whether a range is zero, and gives its pages back to Windows when it is: a look at a page
++/// nobody has touched creates it, and a scan of guest memory must not leave all of it in use.
++/// Other Windows calls for this refuse the memory of a section.
++///
++/// # Safety
++/// The range is mapped memory with whole pages, and nothing writes to it during the call.
++pub unsafe fn release_if_zero(address: *mut u8, size: usize) -> bool {
++    // SAFETY: the caller guarantees the range.
++    let bytes = unsafe { std::slice::from_raw_parts(address, size) };
++    if !is_zero(bytes) {
++        return false;
++    }
++    // SAFETY: the range is whole pages of zeros; after `MEM_RESET` they read as zeros whether
++    // Windows has kept them or not. `VirtualUnlock` fails for pages that are not locked, which is
++    // the way it takes them out of the working set.
++    unsafe {
++        VirtualAlloc(address.cast(), size, MEM_RESET, PAGE_READWRITE);
++        VirtualUnlock(address.cast(), size);
++    }
++    true
++}
++
++fn is_zero(bytes: &[u8]) -> bool {
++    // SAFETY: every bit pattern is a `u64`.
++    let (head, words, tail) = unsafe { bytes.align_to::<u64>() };
++    let none = |bytes: &[u8]| bytes.iter().all(|&byte| byte == 0);
++    none(head)
++        && none(tail)
++        && words
++            .chunks(512)
++            .all(|page| page.iter().fold(0, |all, word| all | word) == 0)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::MappedRegion;
++    use crate::MemoryMappingBuilder;
++    use crate::SharedMemory;
++
++    #[test]
++    fn only_zeros_are_released() {
++        const SIZE: usize = 0x10000;
++        let shared = SharedMemory::new("zero_pages", SIZE as u64).unwrap();
++        let mapping = MemoryMappingBuilder::new(SIZE)
++            .from_shared_memory(&shared)
++            .build()
++            .unwrap();
++        // SAFETY: the mapping has this size and is used here only.
++        assert!(unsafe { release_if_zero(mapping.as_ptr(), SIZE) });
++        mapping.write_obj(5u8, SIZE - 1).unwrap();
++        // SAFETY: as above.
++        assert!(!unsafe { release_if_zero(mapping.as_ptr(), SIZE) });
++        assert_eq!(mapping.read_obj::<u8>(SIZE - 1).unwrap(), 5);
++    }
++}
+diff --git a/vm_memory/src/guest_memory.rs b/vm_memory/src/guest_memory.rs
+index f584dd5..d64a94f 100644
+--- a/vm_memory/src/guest_memory.rs
++++ b/vm_memory/src/guest_memory.rs
+@@ -43,6 +43,7 @@ use zerocopy::IntoBytes;
+ 
+ use crate::guest_address::GuestAddress;
+ 
++mod packed;
+ mod sys;
+ pub use sys::MemoryPolicy;
+ 
+@@ -1015,9 +1016,17 @@ impl GuestMemory {
+         }
+ 
+         let regions = if compress {
+-            let mut w = lz4_flex::frame::FrameEncoder::new(w);
+-            let regions = go(self, &mut w)?;
+-            w.finish()?;
++            // Luzarix: the ranges are found first, then their pieces are compressed at once.
++            let regions = go(self, &mut std::io::sink())?;
++            let mut data = Vec::new();
++            for (region, saved) in self.regions.iter().zip(&regions) {
++                for range in &saved.data_ranges {
++                    let slice = region.mapping.get_slice(range.start, range.end - range.start)?;
++                    // SAFETY: as in `go`.
++                    data.push(unsafe { std::slice::from_raw_parts(slice.as_ptr(), slice.size()) });
++                }
++            }
++            packed::write(w, &data)?;
+             regions
+         } else {
+             go(self, w)?
+@@ -1041,12 +1050,9 @@ impl GuestMemory {
+     pub unsafe fn restore<T: Read>(&self, metadata: AnySnapshot, r: &mut T) -> anyhow::Result<()> {
+         let metadata: MemorySnapshotMetadata = AnySnapshot::from_any(metadata)?;
+ 
+-        let mut r: Box<dyn Read> = if metadata.compressed {
+-            Box::new(lz4_flex::frame::FrameDecoder::new(r))
+-        } else {
+-            Box::new(r)
+-        };
+-
++        // Luzarix: compressed pieces are unpacked at once, after the loop has found their places.
++        let compressed = metadata.compressed;
++        let mut data = Vec::new();
+         if self.regions.len() != metadata.regions.len() {
+             bail!(
+                 "snapshot expected {} memory regions but VM has {}",
+@@ -1080,9 +1086,14 @@ impl GuestMemory {
+                 // SAFETY:
+                 // See `Self::snapshot` for the detailed safety statement, and
+                 // note that both mutable and non-mutable aliasing is safe.
+-                r.read_exact(unsafe {
++                let memory = unsafe {
+                     std::slice::from_raw_parts_mut(region_vslice.as_mut_ptr(), region_vslice.size())
+-                })?;
++                };
++                if compressed {
++                    data.push(memory);
++                } else {
++                    r.read_exact(memory)?;
++                }
+ 
+                 prev_end = range.end;
+             }
+@@ -1096,6 +1107,8 @@ impl GuestMemory {
+             }
+         }
+ 
++        packed::read(r, data)?;
++
+         // Should always be at EOF at this point.
+         let mut buf = [0];
+         if r.read(&mut buf)? != 0 {
+@@ -1321,6 +1334,17 @@ mod tests {
+     // Disabled for non-x86 because test infra uses qemu-user, which doesn't support MADV_REMOVE.
+     #[cfg(target_arch = "x86_64")]
+     fn snapshot_restore() {
++        snapshot_and_restore(false);
++    }
++
++    #[test]
++    #[cfg(target_arch = "x86_64")]
++    fn snapshot_restore_compressed() {
++        snapshot_and_restore(true);
++    }
++
++    #[cfg(target_arch = "x86_64")]
++    fn snapshot_and_restore(compress: bool) {
+         let regions = &[
+             // Hole at start.
+             (GuestAddress(0x0), 0x10000),
+@@ -1348,7 +1372,7 @@ mod tests {
+         let mut data = tempfile::tempfile().unwrap();
+         // SAFETY:
+         // no vm is running
+-        let metadata_json = unsafe { gm.snapshot(&mut data, false).unwrap() };
++        let metadata_json = unsafe { gm.snapshot(&mut data, compress).unwrap() };
+         let metadata: MemorySnapshotMetadata =
+             AnySnapshot::from_any(metadata_json.clone()).unwrap();
+ 
+@@ -1383,10 +1407,10 @@ mod tests {
+                         data_ranges: vec![0x00000..0x01000],
+                     }
+                 ],
+-                compressed: false,
++                compressed: compress,
+             }
+         );
+-        // We can't detect the holes on Windows yet.
++        // Luzarix: in units of 64 KiB on Windows.
+         #[cfg(windows)]
+         assert_eq!(
+             metadata,
+@@ -1410,7 +1434,7 @@ mod tests {
+                     MemoryRegionSnapshotMetadata {
+                         guest_base: 0x30000,
+                         size: 0x10000,
+-                        data_ranges: vec![0x00000..0x10000],
++                        data_ranges: vec![],
+                     },
+                     MemoryRegionSnapshotMetadata {
+                         guest_base: 0x40000,
+@@ -1418,7 +1442,7 @@ mod tests {
+                         data_ranges: vec![0x00000..0x01000],
+                     }
+                 ],
+-                compressed: false,
++                compressed: compress,
+             }
+         );
+ 
+diff --git a/vm_memory/src/guest_memory/packed.rs b/vm_memory/src/guest_memory/packed.rs
+new file mode 100644
+index 0000000..5446cd6
+--- /dev/null
++++ b/vm_memory/src/guest_memory/packed.rs
+@@ -0,0 +1,210 @@
++// Copyright 2026 The Luzarix Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++//! Compressed guest memory of a snapshot (Luzarix).
++//!
++//! Pieces of at most 1 MiB, each compressed on its own (LZ4 block), so that several processors work
++//! at once: how long a device takes to come back is mostly this. A piece is its number in the order
++//! of guest memory and its length in the file (two little-endian `u32`), then its bytes; pieces are
++//! in the file in the order in which they were ready. A piece that compression does not make
++//! smaller is stored as it is.
++//!
++//! The threads live as long as the whole work. On a busy computer a thread waits for its turn when
++//! it starts and when it is waited for, and that for every few pieces took longer than the work.
++
++use std::io::Read;
++use std::io::Write;
++use std::sync::atomic::AtomicUsize;
++use std::sync::atomic::Ordering;
++use std::sync::mpsc::sync_channel;
++use std::sync::mpsc::Receiver;
++use std::sync::mpsc::SyncSender;
++use std::sync::Mutex;
++use std::thread;
++
++use anyhow::anyhow;
++use anyhow::ensure;
++use anyhow::Context;
++
++const PIECE: usize = 1 << 20;
++const MOST_WORKERS: usize = 8;
++/// Pieces that may wait between the file and the processors.
++const MOST_WAITING: usize = 32;
++
++fn workers() -> usize {
++    thread::available_parallelism()
++        .map_or(1, |n| n.get())
++        .min(MOST_WORKERS)
++}
++
++/// Runs `work` on every item, several at once; the answers in the order of the items.
++pub(super) fn at_once<T: Send, R: Send>(items: Vec<T>, work: impl Fn(T) -> R + Sync) -> Vec<R> {
++    let share = items.len().div_ceil(workers()).max(1);
++    let mut shares = Vec::new();
++    let mut items = items.into_iter().peekable();
++    while items.peek().is_some() {
++        shares.push(items.by_ref().take(share).collect::<Vec<T>>());
++    }
++    let work = &work;
++    thread::scope(|scope| {
++        let running: Vec<_> = shares
++            .into_iter()
++            .map(|share| scope.spawn(move || share.into_iter().map(work).collect::<Vec<R>>()))
++            .collect();
++        running
++            .into_iter()
++            .flat_map(|worker| worker.join().expect("a worker of guest memory panicked"))
++            .collect()
++    })
++}
++
++pub(super) fn write(w: &mut impl Write, memory: &[&[u8]]) -> anyhow::Result<()> {
++    let pieces: Vec<&[u8]> = memory.iter().flat_map(|part| part.chunks(PIECE)).collect();
++    let (pieces, next) = (pieces.as_slice(), &AtomicUsize::new(0));
++    thread::scope(|scope| {
++        let (packed, ready) = sync_channel(MOST_WAITING);
++        for _ in 0..workers() {
++            let packed = packed.clone();
++            scope.spawn(move || pack(pieces, next, packed));
++        }
++        drop(packed);
++        // An error drops `ready`, and that ends the workers.
++        for (number, stored) in ready {
++            w.write_all(&u32::try_from(number)?.to_le_bytes())?;
++            w.write_all(&u32::try_from(stored.len())?.to_le_bytes())?;
++            w.write_all(&stored)?;
++        }
++        Ok(())
++    })
++}
++
++fn pack(pieces: &[&[u8]], next: &AtomicUsize, packed: SyncSender<(usize, Vec<u8>)>) {
++    loop {
++        let number = next.fetch_add(1, Ordering::Relaxed);
++        let Some(piece) = pieces.get(number) else {
++            return;
++        };
++        let mut stored = lz4_flex::block::compress(piece);
++        if stored.len() >= piece.len() {
++            stored = piece.to_vec();
++        }
++        if packed.send((number, stored)).is_err() {
++            return;
++        }
++    }
++}
++
++type Waiting<'a> = (&'a mut [u8], Vec<u8>);
++
++/// Fills `memory`, which has the lengths that were written.
++pub(super) fn read(r: &mut impl Read, memory: Vec<&mut [u8]>) -> anyhow::Result<()> {
++    let pieces: Vec<_> = memory
++        .into_iter()
++        .flat_map(|part| part.chunks_mut(PIECE))
++        .map(Some)
++        .collect();
++    let (found, waiting) = sync_channel(MOST_WAITING);
++    let waiting = Mutex::new(waiting);
++    thread::scope(|scope| {
++        let running: Vec<_> = (0..workers())
++            .map(|_| scope.spawn(|| unpack_all(&waiting)))
++            .collect();
++        let mut result = find(r, pieces, found);
++        for worker in running {
++            let unpacked = worker
++                .join()
++                .unwrap_or_else(|_| Err(anyhow!("a worker of guest memory panicked")));
++            result = result.and(unpacked);
++        }
++        result
++    })
++}
++
++/// Reads the pieces of the file and sends each with its place in memory.
++fn find<'a>(
++    r: &mut impl Read,
++    mut pieces: Vec<Option<&'a mut [u8]>>,
++    found: SyncSender<Waiting<'a>>,
++) -> anyhow::Result<()> {
++    for _ in 0..pieces.len() {
++        let mut number = [0u8; 4];
++        r.read_exact(&mut number)?;
++        let mut stored = [0u8; 4];
++        r.read_exact(&mut stored)?;
++        let number = u32::from_le_bytes(number) as usize;
++        let stored = u32::from_le_bytes(stored) as usize;
++        let piece = pieces
++            .get_mut(number)
++            .and_then(Option::take)
++            .with_context(|| format!("piece {number} has no place in memory"))?;
++        ensure!(
++            stored <= piece.len(),
++            "piece {number} has {stored} bytes for {} of memory",
++            piece.len()
++        );
++        let mut bytes = vec![0; stored];
++        r.read_exact(&mut bytes)?;
++        found
++            .send((piece, bytes))
++            .map_err(|_| anyhow!("nobody unpacks the pieces"))?;
++    }
++    Ok(())
++}
++
++/// Goes on taking pieces after an error, so that nobody waits for room.
++fn unpack_all(waiting: &Mutex<Receiver<Waiting>>) -> anyhow::Result<()> {
++    let mut result = Ok(());
++    loop {
++        let next = waiting
++            .lock()
++            .map_err(|_| anyhow!("a worker panicked"))?
++            .recv();
++        let Ok((piece, bytes)) = next else {
++            return result;
++        };
++        if result.is_ok() {
++            result = unpack(piece, &bytes);
++        }
++    }
++}
++
++fn unpack(piece: &mut [u8], bytes: &[u8]) -> anyhow::Result<()> {
++    if bytes.len() == piece.len() {
++        piece.copy_from_slice(bytes);
++        return Ok(());
++    }
++    let length = lz4_flex::block::decompress_into(bytes, piece).context("a piece is damaged")?;
++    ensure!(length == piece.len(), "a piece is too short");
++    Ok(())
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn memory_comes_back() {
++        let easy = vec![7u8; 3 * PIECE + 5];
++        let mut state = 1u32;
++        let hard: Vec<u8> = (0..PIECE + 77)
++            .map(|_| {
++                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
++                (state >> 24) as u8
++            })
++            .collect();
++        let mut file = Vec::new();
++        write(&mut file, &[&easy, &hard]).unwrap();
++        assert!(file.len() < easy.len());
++
++        let (mut a, mut b) = (vec![0; easy.len()], vec![0; hard.len()]);
++        read(&mut file.as_slice(), vec![&mut a, &mut b]).unwrap();
++        assert!(a == easy && b == hard);
++
++        let (mut a, mut b) = (vec![0; easy.len()], vec![0; hard.len() - 1]);
++        assert!(read(&mut file.as_slice(), vec![&mut a, &mut b]).is_err());
++        file.truncate(100);
++        let mut a = vec![0; easy.len()];
++        assert!(read(&mut file.as_slice(), vec![&mut a]).is_err());
++    }
++}
+diff --git a/vm_memory/src/guest_memory/sys/windows.rs b/vm_memory/src/guest_memory/sys/windows.rs
+index de84da8..b03aeb1 100644
+--- a/vm_memory/src/guest_memory/sys/windows.rs
++++ b/vm_memory/src/guest_memory/sys/windows.rs
+@@ -2,16 +2,23 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++use base::windows::release_if_zero;
+ use base::MappedRegion;
+ use base::SharedMemory;
+ use base::VolatileMemory;
+ use bitflags::bitflags;
+ 
++use crate::guest_memory::packed;
+ use crate::FileBackedMappingParameters;
+ use crate::GuestMemory;
+ use crate::MemoryRegion;
+ use crate::Result;
+ 
++/// Zeros shorter than this are stored; compression makes little of them.
++const UNIT: usize = 64 << 10;
++/// From so many units on (16 MiB) several processors look at them.
++const UNITS_FOR_THREADS: usize = 256;
++
+ bitflags! {
+     #[derive(Copy, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+     #[repr(transparent)]
+@@ -46,12 +53,60 @@ impl MemoryRegion {
+     ///
+     /// For example, if there were three bytes and the second byte was a hole, the return would be
+     /// `[1..2]` (in practice these are probably always at least page sized).
++    ///
++    /// Luzarix: Windows does not say which pages of a section are in use, so all of them are looked
++    /// at, in units of [UNIT] bytes.
+     pub(crate) fn find_data_ranges(&self) -> anyhow::Result<Vec<std::ops::Range<usize>>> {
+-        Ok(vec![0..self.mapping.size()])
++        let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
++        for (range, zero) in self.release_zero_units(0..self.mapping.size())? {
++            match ranges.last_mut() {
++                _ if zero => {}
++                Some(last) if last.end == range.start => last.end = range.end,
++                _ => ranges.push(range),
++            }
++        }
++        Ok(ranges)
+     }
+ 
++    /// Luzarix: most of a hole is zero already in a new VM, and writing zeros would create it all.
+     pub(crate) fn zero_range(&self, offset: usize, size: usize) -> anyhow::Result<()> {
+-        self.mapping.get_slice(offset, size)?.write_bytes(0);
++        for (range, zero) in self.release_zero_units(offset..offset + size)? {
++            if !zero {
++                self.mapping
++                    .get_slice(range.start, range.end - range.start)?
++                    .write_bytes(0);
++            }
++        }
+         Ok(())
+     }
++
++    /// Units of `whole` in their order, with "is zero" for each.
++    fn release_zero_units(
++        &self,
++        whole: std::ops::Range<usize>,
++    ) -> anyhow::Result<Vec<(std::ops::Range<usize>, bool)>> {
++        let units = whole
++            .clone()
++            .step_by(UNIT)
++            .map(|start| {
++                let end = whole.end.min(start + UNIT);
++                let slice = self.mapping.get_slice(start, end - start)?;
++                // SAFETY: the range was checked, and nobody uses guest memory while a snapshot is
++                // made or loaded.
++                let memory =
++                    unsafe { std::slice::from_raw_parts_mut(slice.as_mut_ptr(), slice.size()) };
++                Ok((start..end, memory))
++            })
++            .collect::<anyhow::Result<Vec<_>>>()?;
++        let look = |(range, memory): (_, &mut [u8])| {
++            // SAFETY: as above; regions of guest memory consist of whole pages.
++            let zero = unsafe { release_if_zero(memory.as_mut_ptr(), memory.len()) };
++            (range, zero)
++        };
++        // A snapshot has hundreds of small holes, and threads for each take longer than the look.
++        if units.len() < UNITS_FOR_THREADS {
++            return Ok(units.into_iter().map(look).collect());
++        }
++        Ok(packed::at_once(units, look))
++    }
+ }
+-- 
+2.54.0.windows.1
+

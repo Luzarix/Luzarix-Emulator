@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright 2026 The Luzarix Authors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<resources>
+    <!-- time_detector: which source of the time counts first. Android's own list is network, telephony; both stay, for
+         a device whose agent does not answer. -->
+    <string-array name="config_autoTimeSourcesPriority" translatable="false">
+        <item>external</item>
+        <item>network</item>
+        <item>telephony</item>
+    </string-array>
+</resources>

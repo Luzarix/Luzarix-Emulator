@@ -1,0 +1,12 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+# The names and the version of Android's media library that the camera HAL is linked against.
+LIBMEDIANDK {
+  global:
+    AMEDIAFORMAT_KEY_*;
+    AMediaCodec_*;
+    AMediaExtractor_*;
+    AMediaFormat_*;
+  local:
+    *;
+};

@@ -1,0 +1,30 @@
+[
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 1, "method": "session.hello", "params": {
+    "client": "luzctl/0.1.0", "versions": ["1.9"], "events": [] } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 1, "result": {
+    "version": "1.9", "server": "luzd/0.1.0", "client": "luzctl",
+    "methods": ["session.hello", "profiles.list", "devices.create"], "events": [] } } },
+
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 2, "method": "profiles.list" } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 2, "result": { "profiles": [
+    { "id": "minimal", "cpu_limit": 2, "defaults": {
+      "cpu": { "count": 2 }, "memory": { "size_mib": 2048 },
+      "display": { "width": 720, "height": 1280, "dpi": 320, "refresh_hz": 30 }, "gpu": { "mode": "auto" },
+      "devices": { "wifi": false, "ethernet": false, "balloon": false, "sound": false, "gamepad": false,
+        "pvpanic": true, "uart": false },
+      "disks": { "userdata_size_mib": 16384 }, "power_mode": "eco" } },
+    { "id": "automation", "cpu_limit": 8, "defaults": {
+      "cpu": { "count": 2 }, "memory": { "size_mib": 2048 },
+      "display": { "width": 720, "height": 1280, "dpi": 320, "refresh_hz": 60 }, "gpu": { "mode": "auto" },
+      "devices": { "wifi": true, "ethernet": false, "balloon": true, "sound": false, "gamepad": false,
+        "pvpanic": true, "uart": false },
+      "disks": { "userdata_size_mib": 16384 }, "power_mode": "balanced" } } ] } } },
+
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 3, "method": "devices.create", "params": {
+    "name": "Shop test", "config": { "luz_config": "1.4", "profile": "automation",
+      "image": { "id": "android-17-x86_64-luz" }, "cpu": { "count": 2 }, "memory": { "size_mib": 2048 },
+      "power_mode": "balanced", "root": false } } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 3, "error": {
+    "code": -32002, "message": "image `android-17-x86_64-luz` cannot switch root off",
+    "data": { "kind": "not_supported", "retryable": false, "detail": "config.root" } } } }
+]

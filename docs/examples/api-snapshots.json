@@ -1,0 +1,51 @@
+[
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 1, "method": "session.hello", "params": {
+    "client": "luzctl/0.1.0", "versions": ["1.9"], "events": ["device.state"] } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 1, "result": {
+    "version": "1.9", "server": "luzd/0.1.0", "client": "luzctl",
+    "methods": ["session.hello", "devices.get", "devices.start", "devices.suspend", "snapshots.list", "snapshots.save",
+      "snapshots.load", "snapshots.delete"],
+    "events": ["device.state"] } } },
+
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 2, "method": "snapshots.save",
+    "params": { "device": "Phone 1", "name": "after-login" } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 2, "result": {
+    "name": "after-login", "size_bytes": 4412407808, "created_at": "2026-12-24T08:04:11Z", "format_version": 1,
+    "memory": true } } },
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 3, "method": "snapshots.list",
+    "params": { "device": "Phone 1" } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 3, "result": { "snapshots": [
+    { "name": "clean", "size_bytes": 3187671040, "created_at": "2026-12-23T17:30:02Z", "format_version": 1,
+      "memory": false },
+    { "name": "after-login", "size_bytes": 4412407808, "created_at": "2026-12-24T08:04:11Z", "format_version": 1,
+      "memory": true } ] } } },
+
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 4, "method": "devices.suspend",
+    "params": { "device": "Phone 1" } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 4, "result": {
+    "id": "6f1c2a7e-3b9d-4e15-9a0c-2d4b8e7f1a35", "name": "Phone 1", "labels": {}, "creator": "luzctl",
+    "created_at_ms": 1798000000000, "config": { "luz_config": "1.4", "profile": "testing",
+      "image": { "id": "android-17-x86_64-luz" }, "gpu": { "mode": "guest-cpu" } },
+    "state": "stopped", "suspended": true, "adb_port": 7100, "boot_ms": 21300 } } },
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 5, "method": "devices.start",
+    "params": { "device": "Phone 1" } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 5, "result": {
+    "id": "6f1c2a7e-3b9d-4e15-9a0c-2d4b8e7f1a35", "name": "Phone 1", "labels": {}, "creator": "luzctl",
+    "created_at_ms": 1798000000000, "config": { "luz_config": "1.4", "profile": "testing",
+      "image": { "id": "android-17-x86_64-luz" }, "gpu": { "mode": "guest-cpu" } },
+    "state": "starting", "adb_port": 7100, "started_by": "luzctl" } } },
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 6, "method": "devices.get",
+    "params": { "device": "Phone 1" } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 6, "result": {
+    "id": "6f1c2a7e-3b9d-4e15-9a0c-2d4b8e7f1a35", "name": "Phone 1", "labels": {}, "creator": "luzctl",
+    "created_at_ms": 1798000000000, "config": { "luz_config": "1.4", "profile": "testing",
+      "image": { "id": "android-17-x86_64-luz" }, "gpu": { "mode": "guest-cpu" } },
+    "state": "running", "adb_port": 7100, "started_by": "luzctl", "boot_ms": 3100,
+    "restored": { "resumed": true, "ready_ms": 3100 } } } },
+
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 7, "method": "snapshots.load",
+    "params": { "device": "Phone 1", "name": "befor-login" } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 7, "error": {
+    "code": -32004, "message": "no snapshot `befor-login`",
+    "data": { "kind": "not_found", "retryable": false } } } }
+]

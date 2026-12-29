@@ -1,0 +1,13 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "luz-disk"
+description = "Disk images: raw, sparse, overlay, composite; I/O backends (IOCP, dispatch I/O)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

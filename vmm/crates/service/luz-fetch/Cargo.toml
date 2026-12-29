@@ -1,0 +1,30 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "luz-fetch"
+description = "Downloads of the luzd service (ADR 0028): the release catalog, signed manifests, resumed and verified files, zstd, atomic install."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ed25519-dalek = { workspace = true, optional = true }
+luz-library.workspace = true
+minisign-verify.workspace = true
+ruzstd.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+ureq = { workspace = true, features = ["native-tls-no-default"] }
+
+[dev-dependencies]
+luz-fetch = { path = ".", features = ["loopback"] }
+
+[features]
+# A release on a loopback server with a test signing key, for tests of the download and of its callers.
+loopback = ["dep:ed25519-dalek"]
+
+[lints]
+workspace = true

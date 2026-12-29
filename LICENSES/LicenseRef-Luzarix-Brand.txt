@@ -1,0 +1,16 @@
+The Luzarix brand
+
+Copyright 2026 The Luzarix Authors. All rights reserved.
+
+This notice covers the files that carry the Luzarix brand: the name "Luzarix" and "Luzarix Emulator" as used in
+them, the Luzarix logo and app icon, the brand wallpapers and their previews. These files are not licensed under the
+Apache License, Version 2.0, or any other licence of the code they are distributed with, and are not covered by its
+grant of rights (section 6 of the Apache License gives no right to use trade names, trademarks or logos).
+
+Permission is granted to redistribute these files unmodified, as part of the Luzarix Emulator source repository and
+of unmodified official builds of it. No other right is granted: in particular, these files may not be used in a
+modified build, a fork or another product without the written permission of the copyright holders.
+
+Forks and modified builds rename themselves and replace these files; see TRADEMARKS.md in the repository.
+
+THESE FILES ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.

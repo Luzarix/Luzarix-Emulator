@@ -1,0 +1,39 @@
+---
+source: bins/luzctl/src/args_streams.rs
+expression: "parsed.join(\"\\n\\n\")"
+---
+streams
+=> Err("usage: luzctl streams list|start|stop")
+
+streams start Phone
+=> Err("usage: luzctl streams start <device> <url> [--token TOKEN | --token-env NAME] [--fps N] [--bitrate-kbps N] [--codec h264|auto|hevc|av1] [--sound]")
+
+streams start Phone http://x/whip --fps
+=> Err("--fps needs a value")
+
+streams start Phone http://x/whip --fps fast
+=> Err("--fps takes a number")
+
+streams start Phone http://x/whip --token a --token-env LUZCTL_NO_SUCH_VARIABLE
+=> Err("give --token or --token-env, not both")
+
+streams start Phone http://x/whip --token-env LUZCTL_NO_SUCH_VARIABLE
+=> Err("the environment variable LUZCTL_NO_SUCH_VARIABLE is not set")
+
+streams start Phone ftp://x/whip
+=> Err("the WHIP url starts with http:// or https://, not `ftp://x/whip`")
+
+streams start Phone http://x/whip --wait
+=> Err("unknown option --wait (usage: streams start <device> <url> [--token TOKEN | --token-env NAME] [--fps N] [--bitrate-kbps N] [--codec h264|auto|hevc|av1] [--sound])")
+
+streams start Phone http://x/whip --codec vp9
+=> Err("--codec is one of h264, auto, hevc, av1, not `vp9`")
+
+streams stop
+=> Err("usage: luzctl streams stop <stream>")
+
+streams list now
+=> Err("usage: luzctl streams list")
+
+streams pause 1
+=> Err("unknown streams command `pause`")

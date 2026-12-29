@@ -1,0 +1,17 @@
+{
+  "luz_config": "1.1",
+  "profile": "testing",
+  "image": { "id": "android-17-x86_64-luz" },
+  "cpu": { "count": 2 },
+  "memory": { "size_mib": 2048 },
+  "display": { "width": 720, "height": 1280, "dpi": 320, "keep_on": true },
+  "disks": { "userdata_size_mib": 6144 },
+  "network": {
+    "mode": "mobile",
+    "country": "DE",
+    "operator": "26201",
+    "generation": "4g",
+    "proxy": "socks5://127.0.0.1:1080"
+  },
+  "wallpaper": "aurora"
+}

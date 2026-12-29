@@ -1,0 +1,153 @@
+[
+  {
+    "from": "client",
+    "message": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "session.hello",
+      "params": {
+        "client": "luzarix-manager/0.2.0",
+        "versions": ["1.0", "1.1"],
+        "events": ["layer.added", "layer.removed", "layer.add_progress"]
+      }
+    }
+  },
+  {
+    "from": "server",
+    "message": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "version": "1.1",
+        "server": "luzd/0.1.0",
+        "client": "luzarix-manager",
+        "methods": ["session.hello", "layers.list", "layers.add", "layers.delete"],
+        "events": ["layer.added", "layer.removed", "layer.add_progress"]
+      }
+    }
+  },
+  {
+    "from": "client",
+    "message": {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "method": "layers.add",
+      "params": {
+        "path": "C:\\Users\\user\\Downloads\\gapps-x86_64-17.zip",
+        "name": "Google services"
+      }
+    }
+  },
+  {
+    "from": "server",
+    "message": {
+      "jsonrpc": "2.0",
+      "method": "layer.add_progress",
+      "params": { "path": "C:\\Users\\user\\Downloads\\gapps-x86_64-17.zip", "stage": "read", "percent": 40 }
+    }
+  },
+  {
+    "from": "server",
+    "message": {
+      "jsonrpc": "2.0",
+      "method": "layer.add_progress",
+      "params": { "path": "C:\\Users\\user\\Downloads\\gapps-x86_64-17.zip", "stage": "build", "percent": 100 }
+    }
+  },
+  {
+    "from": "server",
+    "message": {
+      "jsonrpc": "2.0",
+      "method": "layer.added",
+      "params": {
+        "id": "google-services",
+        "name": "Google services",
+        "kind": "google_services",
+        "arch": "x86_64",
+        "api_level": 37,
+        "partitions": ["product", "system_ext"],
+        "packages": ["com.android.vending", "com.google.android.gms", "com.google.android.gsf"],
+        "added_permissions": 4,
+        "source": {
+          "name": "gapps-x86_64-17.zip",
+          "sha256": "61e891cbb826b7fbdc8839ac925de323147dba66c39b8ae34f1e9c3a12fc21fa"
+        },
+        "size_bytes": 356630528,
+        "devices": 0,
+        "added_at_ms": 1796293800000
+      }
+    }
+  },
+  {
+    "from": "server",
+    "message": {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "result": {
+        "id": "google-services",
+        "name": "Google services",
+        "kind": "google_services",
+        "arch": "x86_64",
+        "api_level": 37,
+        "partitions": ["product", "system_ext"],
+        "packages": ["com.android.vending", "com.google.android.gms", "com.google.android.gsf"],
+        "added_permissions": 4,
+        "source": {
+          "name": "gapps-x86_64-17.zip",
+          "sha256": "61e891cbb826b7fbdc8839ac925de323147dba66c39b8ae34f1e9c3a12fc21fa"
+        },
+        "size_bytes": 356630528,
+        "devices": 0,
+        "added_at_ms": 1796293800000
+      }
+    }
+  },
+  {
+    "from": "client",
+    "message": { "jsonrpc": "2.0", "id": 3, "method": "layers.delete", "params": { "layer": "google-services" } }
+  },
+  {
+    "from": "server",
+    "message": {
+      "jsonrpc": "2.0",
+      "id": 3,
+      "error": {
+        "code": -32009,
+        "message": "the layer is used by devices",
+        "data": { "kind": "conflict", "retryable": false, "detail": "Phone 1" }
+      }
+    }
+  },
+  {
+    "from": "client",
+    "message": { "jsonrpc": "2.0", "id": 4, "method": "layers.list" }
+  },
+  {
+    "from": "server",
+    "message": {
+      "jsonrpc": "2.0",
+      "id": 4,
+      "result": {
+        "layers": [
+          {
+            "id": "google-services",
+            "name": "Google services",
+            "kind": "google_services",
+            "arch": "x86_64",
+            "api_level": 37,
+            "partitions": ["product", "system_ext"],
+            "packages": ["com.android.vending", "com.google.android.gms", "com.google.android.gsf"],
+            "added_permissions": 4,
+            "source": {
+              "name": "gapps-x86_64-17.zip",
+              "sha256": "61e891cbb826b7fbdc8839ac925de323147dba66c39b8ae34f1e9c3a12fc21fa"
+            },
+            "size_bytes": 356630528,
+            "devices": 1,
+            "added_at_ms": 1796293800000
+          }
+        ]
+      }
+    }
+  }
+]

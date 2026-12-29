@@ -1,0 +1,63 @@
+[
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 1, "method": "session.hello", "params": {
+    "client": "luzctl/0.1.0", "versions": ["1.0"],
+    "events": ["device.added", "device.state", "device.boot_progress", "device.removed"] } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 1, "result": {
+    "version": "1.0", "server": "luzd/0.1.0", "client": "luzctl",
+    "methods": ["session.hello", "service.info", "service.shutdown", "images.list", "images.info", "images.import",
+      "images.delete", "devices.list", "devices.get", "devices.create", "devices.update", "devices.delete",
+      "devices.clone", "devices.start", "devices.stop", "devices.kill", "device.call", "device.subscribe",
+      "device.endpoint"],
+    "events": ["device.added", "device.updated", "device.state", "device.boot_progress", "device.removed",
+      "device.event", "image.added", "image.removed", "image.import_progress"] } } },
+
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 2, "request_id": "create-phone-1", "method": "devices.create",
+    "params": { "name": "Phone 1", "labels": { "team": "qa" }, "config": {
+      "luz_config": "1.1", "profile": "testing", "image": { "id": "android-17-x86_64-luz" },
+      "display": { "width": 720, "height": 1280, "dpi": 320 }, "network": { "mode": "wifi" } } } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "method": "device.added", "params": {
+    "id": "6f1c2a7e-3b9d-4e15-9a0c-2d4b8e7f1a35", "name": "Phone 1", "labels": { "team": "qa" }, "creator": "luzctl",
+    "created_at_ms": 1796263000000, "config": {
+      "luz_config": "1.1", "profile": "testing", "image": { "id": "android-17-x86_64-luz" },
+      "display": { "width": 720, "height": 1280, "dpi": 320 }, "network": { "mode": "wifi" }, "wallpaper": "aurora" },
+    "state": "stopped", "adb_port": 7100 } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 2, "request_id": "create-phone-1", "result": {
+    "id": "6f1c2a7e-3b9d-4e15-9a0c-2d4b8e7f1a35", "name": "Phone 1", "labels": { "team": "qa" }, "creator": "luzctl",
+    "created_at_ms": 1796263000000, "config": {
+      "luz_config": "1.1", "profile": "testing", "image": { "id": "android-17-x86_64-luz" },
+      "display": { "width": 720, "height": 1280, "dpi": 320 }, "network": { "mode": "wifi" }, "wallpaper": "aurora" },
+    "state": "stopped", "adb_port": 7100 } } },
+
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 3, "method": "devices.start", "params": { "device": "Phone 1" } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "method": "device.state", "params": {
+    "device": "6f1c2a7e-3b9d-4e15-9a0c-2d4b8e7f1a35", "state": "starting", "by": "luzctl" } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 3, "result": {
+    "id": "6f1c2a7e-3b9d-4e15-9a0c-2d4b8e7f1a35", "name": "Phone 1", "labels": { "team": "qa" }, "creator": "luzctl",
+    "created_at_ms": 1796263000000, "config": {
+      "luz_config": "1.1", "profile": "testing", "image": { "id": "android-17-x86_64-luz" },
+      "display": { "width": 720, "height": 1280, "dpi": 320 }, "network": { "mode": "wifi" }, "wallpaper": "aurora" },
+    "state": "starting", "adb_port": 7100, "started_by": "luzctl" } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "method": "device.state", "params": {
+    "device": "6f1c2a7e-3b9d-4e15-9a0c-2d4b8e7f1a35", "state": "booting" } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "method": "device.boot_progress", "params": {
+    "device": "6f1c2a7e-3b9d-4e15-9a0c-2d4b8e7f1a35", "stage": "zygote", "percent": 45, "elapsed_ms": 11200,
+    "expected_ms": 25000 } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "method": "device.state", "params": {
+    "device": "6f1c2a7e-3b9d-4e15-9a0c-2d4b8e7f1a35", "state": "running", "boot_ms": 24100 } } },
+
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 4, "method": "device.call", "params": {
+    "device": "Phone 1", "method": "agent.clipboard.set", "params": { "text": "hello" } } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 4, "result": {} } },
+
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 5, "method": "devices.stop", "params": { "device": "Phone 1" } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "method": "device.state", "params": {
+    "device": "6f1c2a7e-3b9d-4e15-9a0c-2d4b8e7f1a35", "state": "stopping", "by": "luzctl" } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "method": "device.state", "params": {
+    "device": "6f1c2a7e-3b9d-4e15-9a0c-2d4b8e7f1a35", "state": "stopped", "by": "luzctl" } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 5, "result": {
+    "id": "6f1c2a7e-3b9d-4e15-9a0c-2d4b8e7f1a35", "name": "Phone 1", "labels": { "team": "qa" }, "creator": "luzctl",
+    "created_at_ms": 1796263000000, "config": {
+      "luz_config": "1.1", "profile": "testing", "image": { "id": "android-17-x86_64-luz" },
+      "display": { "width": 720, "height": 1280, "dpi": 320 }, "network": { "mode": "wifi" }, "wallpaper": "aurora" },
+    "state": "stopped", "adb_port": 7100, "boot_ms": 24100 } } }
+]

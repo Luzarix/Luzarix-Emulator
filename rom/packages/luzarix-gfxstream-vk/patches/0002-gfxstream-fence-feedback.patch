@@ -1,0 +1,659 @@
+diff -ruN a/src/gfxstream/guest/vulkan/gfxstream_vk_device.cpp b/src/gfxstream/guest/vulkan/gfxstream_vk_device.cpp
+--- a/src/gfxstream/guest/vulkan/gfxstream_vk_device.cpp	2026-12-18 23:28:03.878990100 +0200
++++ b/src/gfxstream/guest/vulkan/gfxstream_vk_device.cpp	2026-12-18 23:32:42.237982400 +0200
+@@ -809,6 +809,8 @@
+     if (device == VK_NULL_HANDLE) return;
+     VK_FROM_HANDLE(gfxstream_vk_device, gfxstream_device, device);
+ 
++    gfxstream::vk::FenceFeedback::destroy(device);
++
+     vk_foreach_queue_safe(queue, &gfxstream_device->base) {
+         gfxstream_vk_queue_fini((struct gfxstream_vk_queue*)queue);
+     }
+diff -ruN a/src/gfxstream/guest/vulkan_enc/FenceFeedback.cpp b/src/gfxstream/guest/vulkan_enc/FenceFeedback.cpp
+--- a/src/gfxstream/guest/vulkan_enc/FenceFeedback.cpp	1970-01-01 02:00:00.000000000 +0200
++++ b/src/gfxstream/guest/vulkan_enc/FenceFeedback.cpp	2026-12-18 23:35:51.730163300 +0200
+@@ -0,0 +1,273 @@
++/*
++ * Copyright 2026 The Luzarix Authors
++ * SPDX-License-Identifier: MIT
++ */
++
++#include "FenceFeedback.h"
++
++#include <cstdlib>
++#include <cstring>
++
++#include "gfxstream_vk_private.h"
++#include "util/log.h"
++
++#if defined(ANDROID)
++#include <sys/system_properties.h>
++#endif
++
++namespace gfxstream {
++namespace vk {
++
++namespace {
++
++constexpr VkDeviceSize kSlotSize = sizeof(uint32_t);
++
++// Creation and destruction of a device's feedback; rare, so one lock for every device.
++std::mutex sCreateLock;
++
++bool enabled() {
++    static const bool on = [] {
++        bool value = true;
++#if defined(ANDROID)
++        char prop[PROP_VALUE_MAX] = {};
++        if (__system_property_get("debug.luzarix.vk.fence_feedback", prop) > 0) {
++            value = strcmp(prop, "0") != 0;
++        } else
++#endif
++        {
++            const char* env = getenv("GFXSTREAM_VK_FENCE_FEEDBACK");
++            value = !env || strcmp(env, "0") != 0;
++        }
++        if (!value) mesa_logi("fence feedback off by debug.luzarix.vk.fence_feedback");
++        return value;
++    }();
++    return on;
++}
++
++// A memory type the guest can map coherently, cached and not device-local when there is one (the GPU
++// writes a word now and then, the CPU reads it often).
++int32_t chooseMemoryType(const VkPhysicalDeviceMemoryProperties& props, uint32_t typeBits) {
++    const VkMemoryPropertyFlags needed =
++        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
++    int32_t best = -1;
++    int score = -1;
++    for (uint32_t i = 0; i < props.memoryTypeCount; ++i) {
++        const VkMemoryPropertyFlags flags = props.memoryTypes[i].propertyFlags;
++        if (!(typeBits & (1u << i)) || (flags & needed) != needed) continue;
++        if (flags & VK_MEMORY_PROPERTY_PROTECTED_BIT) continue;
++        const int s = ((flags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) ? 2 : 0) +
++                      ((flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) ? 0 : 1);
++        if (s > score) {
++            best = static_cast<int32_t>(i);
++            score = s;
++        }
++    }
++    return best;
++}
++
++}  // namespace
++
++FenceFeedback* FenceFeedback::get(VkDevice device, bool create) {
++    VK_FROM_HANDLE(gfxstream_vk_device, dev, device);
++    if (!dev) return nullptr;
++    // Hot path (every fence status query): no lock.
++    if (FenceFeedback* existing = dev->fenceFeedback.load(std::memory_order_acquire)) return existing;
++    if (!create) return nullptr;
++    std::lock_guard<std::mutex> lock(sCreateLock);
++    if (dev->fenceFeedbackTried) return dev->fenceFeedback.load(std::memory_order_acquire);
++    dev->fenceFeedbackTried = true;
++    if (!enabled()) return nullptr;
++    auto* feedback = new FenceFeedback(device);
++    if (!feedback->init()) {
++        feedback->finish();
++        delete feedback;
++        return nullptr;
++    }
++    dev->fenceFeedback.store(feedback, std::memory_order_release);
++    return feedback;
++}
++
++void FenceFeedback::destroy(VkDevice device) {
++    VK_FROM_HANDLE(gfxstream_vk_device, dev, device);
++    if (!dev) return;
++    FenceFeedback* feedback;
++    {
++        std::lock_guard<std::mutex> lock(sCreateLock);
++        feedback = dev->fenceFeedback.exchange(nullptr, std::memory_order_acq_rel);
++    }
++    if (!feedback) return;
++    feedback->finish();
++    delete feedback;
++}
++
++bool FenceFeedback::init() {
++    VK_FROM_HANDLE(gfxstream_vk_device, dev, mDevice);
++    VkPhysicalDevice physicalDevice = gfxstream_vk_physical_device_to_handle(dev->physical_device);
++
++    uint32_t familyCount = 0;
++    gfxstream_vk_GetPhysicalDeviceQueueFamilyProperties(physicalDevice, &familyCount, nullptr);
++    std::vector<VkQueueFamilyProperties> families(familyCount);
++    gfxstream_vk_GetPhysicalDeviceQueueFamilyProperties(physicalDevice, &familyCount,
++                                                        families.data());
++    const VkQueueFlags fill = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;
++    for (uint32_t i = 0; i < familyCount; ++i) {
++        if ((families[i].queueFlags & fill) && !(families[i].queueFlags & VK_QUEUE_PROTECTED_BIT)) {
++            mUsableFamilies.push_back(i);
++        }
++    }
++
++    const VkBufferCreateInfo bufferInfo = {
++        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
++        .size = kSlotCount * kSlotSize,
++        .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT,
++        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
++    };
++    if (gfxstream_vk_CreateBuffer(mDevice, &bufferInfo, nullptr, &mBuffer) != VK_SUCCESS) {
++        mBuffer = VK_NULL_HANDLE;
++        return false;
++    }
++    VkMemoryRequirements requirements = {};
++    gfxstream_vk_GetBufferMemoryRequirements(mDevice, mBuffer, &requirements);
++    VkPhysicalDeviceMemoryProperties memoryProps = {};
++    gfxstream_vk_GetPhysicalDeviceMemoryProperties(physicalDevice, &memoryProps);
++    const int32_t type = chooseMemoryType(memoryProps, requirements.memoryTypeBits);
++    if (type < 0) {
++        mesa_logi("fence feedback off: no host-visible coherent memory for it");
++        return false;
++    }
++    const VkMemoryAllocateInfo allocInfo = {
++        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
++        .allocationSize = requirements.size,
++        .memoryTypeIndex = static_cast<uint32_t>(type),
++    };
++    if (gfxstream_vk_AllocateMemory(mDevice, &allocInfo, nullptr, &mMemory) != VK_SUCCESS) {
++        mMemory = VK_NULL_HANDLE;
++        return false;
++    }
++    if (gfxstream_vk_BindBufferMemory(mDevice, mBuffer, mMemory, 0) != VK_SUCCESS) return false;
++    void* mapped = nullptr;
++    if (gfxstream_vk_MapMemory(mDevice, mMemory, 0, VK_WHOLE_SIZE, 0, &mapped) != VK_SUCCESS ||
++        !mapped) {
++        return false;
++    }
++    mSlots = static_cast<uint32_t*>(mapped);
++    memset(mSlots, 0, kSlotCount * kSlotSize);
++
++    // Freed slots are taken again first, so the command buffers of a few low slots serve most fences.
++    mFree.reserve(kSlotCount);
++    for (uint32_t slot = kSlotCount; slot >= 1; --slot) mFree.push_back(slot);
++    mesa_logi("fence feedback on: %u slots, memory type %d", kSlotCount, type);
++    return true;
++}
++
++void FenceFeedback::finish() {
++    for (Family& f : mFamilies) {
++        // Destroying the pool frees its command buffers.
++        if (f.pool != VK_NULL_HANDLE) gfxstream_vk_DestroyCommandPool(mDevice, f.pool, nullptr);
++    }
++    mFamilies.clear();
++    if (mSlots) gfxstream_vk_UnmapMemory(mDevice, mMemory);
++    mSlots = nullptr;
++    if (mBuffer != VK_NULL_HANDLE) gfxstream_vk_DestroyBuffer(mDevice, mBuffer, nullptr);
++    if (mMemory != VK_NULL_HANDLE) gfxstream_vk_FreeMemory(mDevice, mMemory, nullptr);
++    mBuffer = VK_NULL_HANDLE;
++    mMemory = VK_NULL_HANDLE;
++}
++
++uint32_t FenceFeedback::acquire(bool signaled) {
++    uint32_t slot;
++    {
++        std::lock_guard<std::mutex> lock(mLock);
++        if (mFree.empty()) return 0;
++        slot = mFree.back();
++        mFree.pop_back();
++    }
++    set(slot, signaled);
++    return slot;
++}
++
++void FenceFeedback::release(uint32_t slot) {
++    if (!slot || slot > kSlotCount) return;
++    std::lock_guard<std::mutex> lock(mLock);
++    mFree.push_back(slot);
++}
++
++void FenceFeedback::set(uint32_t slot, bool signaled) {
++    __atomic_store_n(&mSlots[slot - 1], signaled ? 1u : 0u, __ATOMIC_RELEASE);
++}
++
++bool FenceFeedback::signaled(uint32_t slot) const {
++    return __atomic_load_n(&mSlots[slot - 1], __ATOMIC_ACQUIRE) != 0;
++}
++
++FenceFeedback::Family* FenceFeedback::family(uint32_t queueFamily) {
++    for (Family& f : mFamilies) {
++        if (f.index == queueFamily) return f.pool != VK_NULL_HANDLE ? &f : nullptr;
++    }
++    Family f;
++    f.index = queueFamily;
++    bool usable = false;
++    for (uint32_t index : mUsableFamilies) usable = usable || index == queueFamily;
++    const VkCommandPoolCreateInfo poolInfo = {
++        .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
++        .queueFamilyIndex = queueFamily,
++    };
++    if (!usable || gfxstream_vk_CreateCommandPool(mDevice, &poolInfo, nullptr, &f.pool) != VK_SUCCESS) {
++        f.pool = VK_NULL_HANDLE;
++    }
++    f.buffers.assign(kSlotCount, VK_NULL_HANDLE);
++    mFamilies.push_back(std::move(f));
++    return mFamilies.back().pool != VK_NULL_HANDLE ? &mFamilies.back() : nullptr;
++}
++
++VkCommandBuffer FenceFeedback::commandBuffer(uint32_t slot, uint32_t queueFamily) {
++    if (!slot || slot > kSlotCount) return VK_NULL_HANDLE;
++    std::lock_guard<std::mutex> lock(mLock);
++    Family* f = family(queueFamily);
++    if (!f) return VK_NULL_HANDLE;
++    VkCommandBuffer& cb = f->buffers[slot - 1];
++    if (cb != VK_NULL_HANDLE) return cb;
++
++    const VkCommandBufferAllocateInfo allocInfo = {
++        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
++        .commandPool = f->pool,
++        .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
++        .commandBufferCount = 1,
++    };
++    VkCommandBuffer recorded = VK_NULL_HANDLE;
++    if (gfxstream_vk_AllocateCommandBuffers(mDevice, &allocInfo, &recorded) != VK_SUCCESS) {
++        return VK_NULL_HANDLE;
++    }
++    // Simultaneous use: a slot passes to the next fence as soon as the GPU wrote it, possibly before
++    // the batch that wrote it left the pending state.
++    const VkCommandBufferBeginInfo beginInfo = {
++        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
++        .flags = VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT,
++    };
++    const VkDeviceSize offset = (slot - 1) * kSlotSize;
++    const VkBufferMemoryBarrier toHost = {
++        .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
++        .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
++        .dstAccessMask = VK_ACCESS_HOST_READ_BIT,
++        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
++        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
++        .buffer = mBuffer,
++        .offset = offset,
++        .size = kSlotSize,
++    };
++    if (gfxstream_vk_BeginCommandBuffer(recorded, &beginInfo) != VK_SUCCESS) return VK_NULL_HANDLE;
++    // Everything submitted earlier to the queue, this submission's batches included, is done first.
++    gfxstream_vk_CmdPipelineBarrier(recorded, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
++                                    VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 0,
++                                    nullptr);
++    gfxstream_vk_CmdFillBuffer(recorded, mBuffer, offset, kSlotSize, 1);
++    gfxstream_vk_CmdPipelineBarrier(recorded, VK_PIPELINE_STAGE_TRANSFER_BIT,
++                                    VK_PIPELINE_STAGE_HOST_BIT, 0, 0, nullptr, 1, &toHost, 0,
++                                    nullptr);
++    if (gfxstream_vk_EndCommandBuffer(recorded) != VK_SUCCESS) return VK_NULL_HANDLE;
++    cb = recorded;
++    return cb;
++}
++
++}  // namespace vk
++}  // namespace gfxstream
+diff -ruN a/src/gfxstream/guest/vulkan_enc/FenceFeedback.h b/src/gfxstream/guest/vulkan_enc/FenceFeedback.h
+--- a/src/gfxstream/guest/vulkan_enc/FenceFeedback.h	1970-01-01 02:00:00.000000000 +0200
++++ b/src/gfxstream/guest/vulkan_enc/FenceFeedback.h	2026-12-18 23:29:23.967783500 +0200
+@@ -0,0 +1,76 @@
++/*
++ * Copyright 2026 The Luzarix Authors
++ * SPDX-License-Identifier: MIT
++ */
++#pragma once
++
++#include <vulkan/vulkan.h>
++
++#include <cstdint>
++#include <mutex>
++#include <vector>
++
++namespace gfxstream {
++namespace vk {
++
++// Fence feedback, after the design of Mesa's Venus driver: the state of a fence is kept in a slot of a
++// small host-visible coherent buffer, and every submission that signals the fence ends with a command
++// buffer that writes 1 into the slot once all earlier work of the queue is done. vkGetFenceStatus and
++// zero-timeout vkWaitForFences are then answered in the guest instead of with a round trip to the host.
++//
++// A fence is "armed" while its slot tells its state: from its creation, after a reset, and after a
++// vkQueueSubmit / vkQueueSubmit2 that carried the feedback. Other ways to signal it (sparse binding,
++// image acquisition, a submission that could not carry the feedback) disarm it until its next reset,
++// and the host answers as before. Fences that export a sync fd never get a slot.
++//
++// The host still holds the real fence: waits with a timeout go to it, and its reset waits for the real
++// signal (the host tracks the latest use of every fence), so a reset right after the slot turned 1
++// cannot overtake the fence's own signal.
++class FenceFeedback {
++   public:
++    // One 4 KiB buffer of uint32_t.
++    static constexpr uint32_t kSlotCount = 1024;
++
++    // The device's feedback; created on first use when `create` is set. nullptr when the device cannot
++    // have it (no host-visible coherent memory, a failed allocation) or it is turned off with the
++    // property debug.luzarix.vk.fence_feedback=0 (read once per process).
++    static FenceFeedback* get(VkDevice device, bool create);
++    // Frees the device's feedback; called before the device itself is destroyed.
++    static void destroy(VkDevice device);
++
++    // A free slot (1..kSlotCount) holding `signaled`, or 0 when none is free.
++    uint32_t acquire(bool signaled);
++    void release(uint32_t slot);
++    void set(uint32_t slot, bool signaled);
++    bool signaled(uint32_t slot) const;
++
++    // The command buffer that sets `slot` after all earlier work of a queue of `queueFamily`, recorded on
++    // first use; VK_NULL_HANDLE when the family cannot run it.
++    VkCommandBuffer commandBuffer(uint32_t slot, uint32_t queueFamily);
++
++   private:
++    struct Family {
++        uint32_t index = 0;
++        VkCommandPool pool = VK_NULL_HANDLE;
++        std::vector<VkCommandBuffer> buffers;  // by slot - 1
++    };
++
++    explicit FenceFeedback(VkDevice device) : mDevice(device) {}
++    bool init();
++    void finish();
++    Family* family(uint32_t queueFamily);
++
++    VkDevice mDevice;
++    VkBuffer mBuffer = VK_NULL_HANDLE;
++    VkDeviceMemory mMemory = VK_NULL_HANDLE;
++    uint32_t* mSlots = nullptr;
++    // Queue families able to run a fill (graphics, compute or transfer).
++    std::vector<uint32_t> mUsableFamilies;
++
++    std::mutex mLock;
++    std::vector<uint32_t> mFree;
++    std::vector<Family> mFamilies;
++};
++
++}  // namespace vk
++}  // namespace gfxstream
+diff -ruN a/src/gfxstream/guest/vulkan_enc/ResourceTracker.cpp b/src/gfxstream/guest/vulkan_enc/ResourceTracker.cpp
+--- a/src/gfxstream/guest/vulkan_enc/ResourceTracker.cpp	2026-12-18 23:28:03.824718400 +0200
++++ b/src/gfxstream/guest/vulkan_enc/ResourceTracker.cpp	2026-12-18 23:32:09.684543100 +0200
+@@ -1291,6 +1291,44 @@
+         fenceInfo->syncFd.reset();
+     }
+ #endif
++
++    if (fenceInfo->feedbackSlot) {
++        if (FenceFeedback* feedback = FenceFeedback::get(fenceInfo->device, /*create=*/false)) {
++            feedback->release(fenceInfo->feedbackSlot);
++        }
++        fenceInfo->feedbackSlot = 0;
++        fenceInfo->feedbackArmed = false;
++    }
++}
++
++VkCommandBuffer ResourceTracker::fenceFeedbackCommandBuffer(VkQueue queue, VkFence fence,
++                                                            bool protectedSubmit) {
++    VK_FROM_HANDLE(gfxstream_vk_fence, info, fence);
++    VK_FROM_HANDLE(gfxstream_vk_queue, q, queue);
++    if (!info || !info->feedbackSlot || !q || protectedSubmit) return VK_NULL_HANDLE;
++    FenceFeedback* feedback = FenceFeedback::get(info->device, /*create=*/false);
++    if (!feedback) return VK_NULL_HANDLE;
++    return feedback->commandBuffer(info->feedbackSlot, q->base.queue_family_index);
++}
++
++void ResourceTracker::armFenceFeedback(VkFence fence, bool armed) {
++    VK_FROM_HANDLE(gfxstream_vk_fence, info, fence);
++    if (info && info->feedbackSlot) info->feedbackArmed = armed;
++}
++
++void ResourceTracker::disarmFenceFeedback(VkFence fence) { armFenceFeedback(fence, false); }
++
++ResourceTracker::FeedbackState ResourceTracker::fenceFeedbackState(VkFence fence) {
++    VK_FROM_HANDLE(gfxstream_vk_fence, info, fence);
++    if (!info || !info->feedbackSlot || !info->feedbackArmed) return FeedbackState::kUnknown;
++#if defined(VK_USE_PLATFORM_ANDROID_KHR) || DETECT_OS_LINUX
++    // A temporarily imported sync fd tells the state until the next reset.
++    if (info->syncFd) return FeedbackState::kUnknown;
++#endif
++    FenceFeedback* feedback = FenceFeedback::get(info->device, /*create=*/false);
++    if (!feedback) return FeedbackState::kUnknown;
++    return feedback->signaled(info->feedbackSlot) ? FeedbackState::kSignaled
++                                                  : FeedbackState::kNotSignaled;
+ }
+ 
+ void ResourceTracker::freeDescriptorSetsIfHostAllocated(VkEncoder* enc, VkDevice device,
+@@ -4861,6 +4899,17 @@
+     }
+ #endif
+ 
++    // Fences that export a sync fd keep asking the host: the export orders itself after the host's
++    // processing of the fence's earlier resets and submissions.
++    if (!exportFenceInfoPtr) {
++        VK_FROM_HANDLE(gfxstream_vk_fence, info, *pFence);
++        FenceFeedback* feedback = FenceFeedback::get(device, /*create=*/true);
++        if (info && feedback) {
++            info->feedbackSlot = feedback->acquire(pCreateInfo->flags & VK_FENCE_CREATE_SIGNALED_BIT);
++            info->feedbackArmed = info->feedbackSlot != 0;
++        }
++    }
++
+     return input_result;
+ }
+ 
+@@ -4885,8 +4934,14 @@
+         hostFences = heapFences.data();
+     }
+     uint32_t hostFenceCount = 0;
++    FenceFeedback* feedback = FenceFeedback::get(device, /*create=*/false);
+     for (uint32_t i = 0; i < fenceCount; ++i) {
+         VK_FROM_HANDLE(gfxstream_vk_fence, gfxstream_fence, pFences[i]);
++        // The fence is unsignaled now (its permanent payload after a temporary one too).
++        if (feedback && gfxstream_fence && gfxstream_fence->feedbackSlot) {
++            feedback->set(gfxstream_fence->feedbackSlot, false);
++            gfxstream_fence->feedbackArmed = true;
++        }
+         if (isNoopFence(gfxstream_fence)) {
+             vk_fence_reset_temporary(&gfxstream_device->base, &gfxstream_fence->base);
+         } else {
+@@ -5098,6 +5153,15 @@
+     }
+ #endif
+ 
++    switch (fenceFeedbackState(fence)) {
++        case FeedbackState::kSignaled:
++            return VK_SUCCESS;
++        case FeedbackState::kNotSignaled:
++            return VK_NOT_READY;
++        case FeedbackState::kUnknown:
++            break;
++    }
++
+     return enc->vkGetFenceStatus(device, fence, /*doLock=*/true);
+ }
+ 
+@@ -5108,6 +5172,25 @@
+ 
+     VkEncoder* enc = (VkEncoder*)context;
+ 
++    // Every fence's state known in the guest: done when the condition holds; a poll (timeout 0) that
++    // fails times out without the host. Otherwise the host waits.
++    {
++        uint32_t known = 0;
++        uint32_t signaled = 0;
++        for (uint32_t i = 0; i < fenceCount; ++i) {
++            VK_FROM_HANDLE(gfxstream_vk_fence, info, pFences[i]);
++            FeedbackState state =
++                isNoopFence(info) ? FeedbackState::kSignaled : fenceFeedbackState(pFences[i]);
++            if (state == FeedbackState::kUnknown) break;
++            ++known;
++            if (state == FeedbackState::kSignaled) ++signaled;
++        }
++        if (known == fenceCount) {
++            if (waitAll ? signaled == fenceCount : signaled > 0) return VK_SUCCESS;
++            if (timeout == 0) return VK_TIMEOUT;
++        }
++    }
++
+ #if defined(VK_USE_PLATFORM_ANDROID_KHR) || DETECT_OS_LINUX
+     bool hasSpecialFence = false;
+     for (uint32_t i = 0; i < fenceCount; ++i) {
+@@ -6431,8 +6514,35 @@
+         }
+     }
+ 
+-    return on_vkQueueSubmitTemplate<VkSubmitInfo, VkSemaphore>(context, input_result, queue,
+-                                                               submitCount, pSubmits, fence);
++    // Fence feedback: one more batch with the fence's slot command buffer at the end.
++    std::vector<VkSubmitInfo> withFeedback;
++    VkCommandBuffer feedbackCb = VK_NULL_HANDLE;
++    if (fence != VK_NULL_HANDLE) {
++        bool protectedSubmit = false;
++        for (uint32_t i = 0; i < submitCount; i++) {
++            const VkProtectedSubmitInfo* psi =
++                vk_find_struct_const(&pSubmits[i], PROTECTED_SUBMIT_INFO);
++            protectedSubmit = protectedSubmit || (psi && psi->protectedSubmit);
++        }
++        feedbackCb = fenceFeedbackCommandBuffer(queue, fence, protectedSubmit);
++        if (feedbackCb != VK_NULL_HANDLE) {
++            withFeedback.assign(pSubmits, pSubmits + submitCount);
++            withFeedback.push_back({
++                .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
++                .commandBufferCount = 1,
++                .pCommandBuffers = &feedbackCb,
++            });
++            pSubmits = withFeedback.data();
++            submitCount = static_cast<uint32_t>(withFeedback.size());
++        }
++    }
++
++    VkResult res = on_vkQueueSubmitTemplate<VkSubmitInfo, VkSemaphore>(
++        context, input_result, queue, submitCount, pSubmits, fence);
++    if (fence != VK_NULL_HANDLE) {
++        armFenceFeedback(fence, feedbackCb != VK_NULL_HANDLE && res == VK_SUCCESS);
++    }
++    return res;
+ }
+ 
+ VkResult ResourceTracker::on_vkQueueSubmit2(void* context, VkResult input_result, VkQueue queue,
+@@ -6440,8 +6550,36 @@
+                                             VkFence fence) {
+     MESA_TRACE_SCOPE("on_vkQueueSubmit2");
+     EmitGuestAndHostTraceMarker((VkEncoder*)context);
+-    return on_vkQueueSubmitTemplate<VkSubmitInfo2, VkSemaphoreSubmitInfo>(
++
++    // Fence feedback: one more batch with the fence's slot command buffer at the end.
++    std::vector<VkSubmitInfo2> withFeedback;
++    VkCommandBufferSubmitInfo feedbackCbInfo = {
++        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO,
++    };
++    if (fence != VK_NULL_HANDLE) {
++        bool protectedSubmit = false;
++        for (uint32_t i = 0; i < submitCount; i++) {
++            protectedSubmit = protectedSubmit || (pSubmits[i].flags & VK_SUBMIT_PROTECTED_BIT);
++        }
++        feedbackCbInfo.commandBuffer = fenceFeedbackCommandBuffer(queue, fence, protectedSubmit);
++        if (feedbackCbInfo.commandBuffer != VK_NULL_HANDLE) {
++            withFeedback.assign(pSubmits, pSubmits + submitCount);
++            withFeedback.push_back({
++                .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
++                .commandBufferInfoCount = 1,
++                .pCommandBufferInfos = &feedbackCbInfo,
++            });
++            pSubmits = withFeedback.data();
++            submitCount = static_cast<uint32_t>(withFeedback.size());
++        }
++    }
++
++    VkResult res = on_vkQueueSubmitTemplate<VkSubmitInfo2, VkSemaphoreSubmitInfo>(
+         context, input_result, queue, submitCount, pSubmits, fence);
++    if (fence != VK_NULL_HANDLE) {
++        armFenceFeedback(fence, feedbackCbInfo.commandBuffer != VK_NULL_HANDLE && res == VK_SUCCESS);
++    }
++    return res;
+ }
+ 
+ VkResult ResourceTracker::vkQueueSubmitEnc(VkEncoder* enc, VkQueue queue, uint32_t submitCount,
+diff -ruN a/src/gfxstream/guest/vulkan_enc/ResourceTracker.h b/src/gfxstream/guest/vulkan_enc/ResourceTracker.h
+--- a/src/gfxstream/guest/vulkan_enc/ResourceTracker.h	2026-12-18 23:28:03.839829800 +0200
++++ b/src/gfxstream/guest/vulkan_enc/ResourceTracker.h	2026-12-18 23:30:56.492660200 +0200
+@@ -582,6 +582,10 @@
+     void resetCommandPoolStagingInfo(VkCommandPool commandPool);
+     bool supportsAsyncResets() const;
+ 
++    // Fence feedback (FenceFeedback.h): a signal operation other than a submission with the feedback
++    // (sparse binding, image acquisition) leaves the fence's slot stale until the fence is reset.
++    void disarmFenceFeedback(VkFence fence);
++
+ #ifdef LINUX_GUEST_BUILD
+     // TODO: This information is tracked in
+     // gfxstream_vk_physical_device::doImageDrmFormatModifierEmulation, but mesa objects need to be
+@@ -659,6 +663,14 @@
+                                       uint32_t submitCount, const VkSubmitInfoType* pSubmits,
+                                       VkFence fence);
+ 
++    // Fence feedback (FenceFeedback.h): the command buffer that sets the fence's slot at the end of a
++    // submission to `queue`, or VK_NULL_HANDLE when the submission cannot carry it (the fence is then
++    // disarmed); the fence's state as its slot tells it (kUnknown: ask the host).
++    enum class FeedbackState { kUnknown, kSignaled, kNotSignaled };
++    VkCommandBuffer fenceFeedbackCommandBuffer(VkQueue queue, VkFence fence, bool protectedSubmit);
++    void armFenceFeedback(VkFence fence, bool armed);
++    FeedbackState fenceFeedbackState(VkFence fence);
++
+     void freeDescriptorSetsIfHostAllocated(VkEncoder* enc, VkDevice device,
+                                            uint32_t descriptorSetCount,
+                                            const VkDescriptorSet* sets);
+diff -ruN a/src/gfxstream/guest/vulkan_enc/autogenerated/func_table.cpp b/src/gfxstream/guest/vulkan_enc/autogenerated/func_table.cpp
+--- a/src/gfxstream/guest/vulkan_enc/autogenerated/func_table.cpp	2026-12-18 23:28:03.859398900 +0200
++++ b/src/gfxstream/guest/vulkan_enc/autogenerated/func_table.cpp	2026-12-18 23:32:36.896882100 +0200
+@@ -287,6 +287,7 @@
+         }
+         pBindInfo = internal_pBindInfo.data();
+     }
++    gfxstream::vk::ResourceTracker::get()->disarmFenceFeedback(fence);
+     vkQueueBindSparse_VkResult_return =
+         vkEnc->vkQueueBindSparse(queue, bindInfoCount, pBindInfo, fence, true /* do lock */);
+     return vkQueueBindSparse_VkResult_return;
+@@ -2741,6 +2742,7 @@
+     MESA_TRACE_SCOPE("vkAcquireImageANDROID");
+     VkResult vkAcquireImageANDROID_VkResult_return = (VkResult)0;
+     auto vkEnc = gfxstream::vk::ResourceTracker::getThreadLocalEncoder();
++    gfxstream::vk::ResourceTracker::get()->disarmFenceFeedback(fence);
+     vkAcquireImageANDROID_VkResult_return = vkEnc->vkAcquireImageANDROID(
+         device, image, nativeFenceFd, semaphore, fence, true /* do lock */);
+     return vkAcquireImageANDROID_VkResult_return;
+diff -ruN a/src/gfxstream/guest/vulkan_enc/gfxstream_vk_private.h b/src/gfxstream/guest/vulkan_enc/gfxstream_vk_private.h
+--- a/src/gfxstream/guest/vulkan_enc/gfxstream_vk_private.h	2026-12-18 23:28:03.806566900 +0200
++++ b/src/gfxstream/guest/vulkan_enc/gfxstream_vk_private.h	2026-12-18 23:32:11.726012700 +0200
+@@ -49,6 +49,7 @@
+ #include <utility>
+ #include <vector>
+ 
++#include "FenceFeedback.h"
+ #include "HostVisibleMemoryVirtualization.h"
+ #include "VirtGpu.h"
+ #include "gfxstream_vk_entrypoints.h"
+@@ -362,6 +363,10 @@
+     simple_mtx_t memory_mtx;
+     struct list_head device_memories;
+     std::vector<std::pair<uint32_t, std::weak_ptr<gfxstream::vk::CoherentMemory>>> coherent_pools;
++
++    /* Fence status in guest memory (FenceFeedback.h), set up with the first fence. */
++    std::atomic<gfxstream::vk::FenceFeedback*> fenceFeedback{nullptr};
++    bool fenceFeedbackTried = false;
+ };
+ VK_DEFINE_HANDLE_CASTS(gfxstream_vk_device, base.base, VkDevice, VK_OBJECT_TYPE_DEVICE)
+ GFXSTREAM_DECLARE_VK_OBJECT_DEVICE_ROOT(gfxstream_vk_device, VkDevice)
+@@ -442,6 +447,9 @@
+ #if defined(VK_USE_PLATFORM_ANDROID_KHR) || DETECT_OS_LINUX
+     std::optional<int> syncFd;
+ #endif
++    /* Its slot of the device's fence feedback (1..), 0 for none; armed while the slot tells its state. */
++    uint32_t feedbackSlot = 0;
++    std::atomic<bool> feedbackArmed{false};
+ };
+ VK_DEFINE_NONDISP_HANDLE_CASTS(gfxstream_vk_fence, base.base, VkFence, VK_OBJECT_TYPE_FENCE)
+ GFXSTREAM_DECLARE_VK_OBJECT(gfxstream_vk_fence, VkFence)
+diff -ruN a/src/gfxstream/guest/vulkan_enc/meson.build b/src/gfxstream/guest/vulkan_enc/meson.build
+--- a/src/gfxstream/guest/vulkan_enc/meson.build	2026-12-18 23:28:03.788083400 +0200
++++ b/src/gfxstream/guest/vulkan_enc/meson.build	2026-12-18 23:30:41.950705500 +0200
+@@ -25,6 +25,7 @@
+ files_lib_vulkan_enc = files(
+     'CommandBufferStagingStream.cpp',
+     'DescriptorSetVirtualization.cpp',
++    'FenceFeedback.cpp',
+     'GfxStreamVulkanConnection.cpp',
+     'HostVisibleMemoryVirtualization.cpp',
+     'ResourceTracker.cpp',

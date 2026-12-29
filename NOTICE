@@ -1,0 +1,45 @@
+Luzarix Emulator
+Copyright 2026 The Luzarix Authors
+
+This product is licensed under the Apache License, Version 2.0 (LICENSE). Patches to crosvm are under BSD-3-Clause
+and the Linux kernel parts under GPL-2.0-only; each file names its licence in an SPDX header or in REUSE.toml, and
+the texts are in LICENSES/. The name "Luzarix", its logo and the brand images are not licensed (LICENSES/LicenseRef-Luzarix-Brand.txt).
+
+This product includes software developed by others. The list below is a summary; docs/third-party.md is the full
+inventory, and a release carries the licence texts of what it ships (the runtime pack in `third-party/`, the image in
+its own notice files).
+
+Runtime pack (Windows)
+  crosvm, with the patches in host/crosvm/patches
+      Copyright The ChromiumOS Authors. BSD-3-Clause. https://chromium.googlesource.com/crosvm/crosvm
+      and the Rust crates it builds with, each under its own MIT, Apache-2.0, BSD, ISC, Zlib or similar licence.
+  gfxstream, with the patches in host/gfxstream/patches
+      Copyright The Android Open Source Project. Apache-2.0; parts from Mesa and the Khronos headers under MIT and
+      Apache-2.0. https://github.com/google/gfxstream
+  SwiftShader
+      Copyright The SwiftShader Authors. Apache-2.0, with LLVM (Apache-2.0 WITH LLVM-exception), marl, SPIRV-Tools and
+      astc-encoder (Apache-2.0) and SPIRV-Headers (MIT). https://swiftshader.googlesource.com/SwiftShader
+  libslirp, GLib, PCRE2, proxy-libintl
+      libslirp BSD-3-Clause; GLib LGPL-2.1-or-later; PCRE2 BSD-3-Clause WITH PCRE2-exception; proxy-libintl
+      LGPL-2.0-or-later. The LGPL parts are separate DLLs that can be replaced; their source is published with the pack.
+  r8brain-free-src
+      Copyright (c) 2013-2023 Aleksey Vaneev. MIT. https://github.com/avaneev/r8brain-free-src
+
+Programs
+  The Rust crates of luzd, luzctl and the Emulator Manager, the npm packages of the Manager and the fonts Geist and
+  Geist Mono (OFL-1.1): see docs/third-party.md; the licence reports of a release list every one.
+
+Device image
+  The Android Open Source Project (Apache-2.0 for most of it, the licences of its parts otherwise), the Linux kernel
+  (GPL-2.0-only; the source of the exact build is published next to each image), Digitalis and Berberis (Apache-2.0),
+  the Mesa gfxstream guest driver (MIT), Chromium WebView (BSD-3-Clause and the licences of its third-party code).
+
+Data
+  The country flags of the Emulator Manager (apps/manager/src/shared/fonts/country-flags.woff2) are the font of
+  country-flag-emoji-polyfill 0.1.10, Copyright TalkJS, MIT (https://github.com/talkjs/country-flag-emoji-polyfill); its
+  pictures are Twemoji, Copyright Twitter, Inc and other contributors, CC-BY 4.0 (https://github.com/twitter/twemoji,
+  https://creativecommons.org/licenses/by/4.0/), used unchanged.
+  The operator catalog is derived from github.com/pbakondy/mcc-mnc-list, Copyright (c) 2016 Peter Bakondy, MIT
+  (vmm/crates/services/luz-signals/data/NOTICE.operators). The modem profile and its AT dialect come from the
+  Cuttlefish modem simulator, Copyright The Android Open Source Project, Apache-2.0
+  (vmm/crates/services/luz-hal-host/data/NOTICE.cuttlefish).

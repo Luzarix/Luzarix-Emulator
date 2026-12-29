@@ -1,0 +1,247 @@
+From ca23d490e76b4438b7b7593936dbfb41efe01be2 Mon Sep 17 00:00:00 2001
+From: The Luzarix Authors <noreply@luzarix.invalid>
+Date: Thu, 24 Dec 2026 21:47:46 +0200
+Subject: [PATCH] Luzarix 0026: several programs of the host at once on one
+ guest port
+
+A pipe of a forwarded guest port had one server end: while a client was connected, a second one found no
+listener. A second ADB server of the same computer therefore saw the device as offline. A port that
+LUZ_VSOCK_SHARED_PORTS names serves up to 16 clients at once; the others keep one at a time.
+
+---
+ base/src/sys/windows/named_pipes.rs           |  34 +++-
+ .../src/sys/windows/vsock.rs                  | 152 ++++++++++++++----
+ 2 files changed, 147 insertions(+), 39 deletions(-)
+
+diff --git a/base/src/sys/windows/named_pipes.rs b/base/src/sys/windows/named_pipes.rs
+index 2cf779f..698c7fe 100644
+--- a/base/src/sys/windows/named_pipes.rs
++++ b/base/src/sys/windows/named_pipes.rs
+@@ -383,16 +383,42 @@ pub fn create_server_pipe(
+     timeout: u64,
+     buffer_size: usize,
+     overlapped: bool,
++) -> Result<PipeConnection> {
++    create_server_pipe_instance(
++        pipe_name,
++        framing_mode,
++        blocking_mode,
++        timeout,
++        buffer_size,
++        overlapped,
++        /* max_instances= */ 1,
++    )
++}
++
++/// Luzarix: like [`create_server_pipe`] for a name that serves up to `max_instances` clients at
++/// once: every call makes one more server end of the same name, until that many exist. All calls
++/// for one name have to give the same number. With 1 the name must not exist yet.
++pub fn create_server_pipe_instance(
++    pipe_name: &str,
++    framing_mode: &FramingMode,
++    blocking_mode: &BlockingMode,
++    timeout: u64,
++    buffer_size: usize,
++    overlapped: bool,
++    max_instances: u8,
+ ) -> Result<PipeConnection> {
+     let c_pipe_name = CString::new(pipe_name).unwrap();
+ 
+-    let mut open_mode_flags = PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE;
++    let mut open_mode_flags = PIPE_ACCESS_DUPLEX;
++    // An error if >1 instance (server end) of this pipe name is opened where exactly one is
++    // expected.
++    if max_instances == 1 {
++        open_mode_flags |= FILE_FLAG_FIRST_PIPE_INSTANCE;
++    }
+     if overlapped {
+         open_mode_flags |= FILE_FLAG_OVERLAPPED
+     }
+ 
+-    // This sets flags so there will be an error if >1 instance (server end)
+-    // of this pipe name is opened because we expect exactly one.
+     // SAFETY:
+     // Safe because security attributes are valid, pipe_name is valid C string,
+     // and we're checking the return code
+@@ -406,7 +432,7 @@ pub fn create_server_pipe(
+                 | framing_mode.to_readmode()
+                 | DWORD::from(blocking_mode)
+                 | PIPE_REJECT_REMOTE_CLIENTS,
+-            /* nMaxInstances= */ 1,
++            /* nMaxInstances= */ DWORD::from(max_instances),
+             /* nOutBufferSize= */ buffer_size as DWORD,
+             /* nInBufferSize= */ buffer_size as DWORD,
+             /* nDefaultTimeOut= */ timeout as DWORD, // Default is 50ms
+diff --git a/devices/device_virtio_vsock/src/sys/windows/vsock.rs b/devices/device_virtio_vsock/src/sys/windows/vsock.rs
+index 8f77eb9..4f33430 100644
+--- a/devices/device_virtio_vsock/src/sys/windows/vsock.rs
++++ b/devices/device_virtio_vsock/src/sys/windows/vsock.rs
+@@ -1845,48 +1845,130 @@ async fn wait_event_and_return_port_pair(evt: EventAsync, pair: PortPair) -> Por
+ }
+ 
+ 
+-/// Luzarix: guest ports the host may connect to, from `LUZ_VSOCK_FORWARD_PORTS` (for example
+-/// `5555,9900`).
+-fn forwarded_guest_ports() -> Vec<u32> {
+-    std::env::var("LUZ_VSOCK_FORWARD_PORTS")
++/// Luzarix: how many host clients a shared guest port serves at once.
++const SHARED_PORT_CLIENTS: u8 = 16;
++
++/// Luzarix: the guest ports named in the environment variable `name` (for example `5555,9900`).
++fn guest_ports_in(name: &str) -> Vec<u32> {
++    std::env::var(name)
+         .map(|value| value.split(',').filter_map(|p| p.trim().parse().ok()).collect())
+         .unwrap_or_default()
+ }
+ 
+-/// Luzarix: one thread per forwarded guest port accepts host clients on
+-/// `\\.\pipe\<guid>\vsock-connect-<port>` (one connection at a time per port) and hands them to
+-/// the device worker.
++/// Luzarix: the host may connect to the guest ports of `LUZ_VSOCK_FORWARD_PORTS`: one client at a
++/// time for a port, or several at once when `LUZ_VSOCK_SHARED_PORTS` names it too.
+ fn spawn_host_listeners(guid: &str, sender: mpsc::UnboundedSender<(u32, PipeConnection)>) {
+-    for port in forwarded_guest_ports() {
++    let shared = guest_ports_in("LUZ_VSOCK_SHARED_PORTS");
++    for port in guest_ports_in("LUZ_VSOCK_FORWARD_PORTS") {
+         let name = format!(r"\\.\pipe\{guid}\vsock-connect-{port}");
+-        let sender = sender.clone();
+-        let never = Event::new().expect("listener exit event");
+-        std::thread::Builder::new()
+-            .name(format!("vsock_listen_{port}"))
+-            .spawn(move || loop {
+-                let mut pipe = match named_pipes::create_server_pipe(
+-                    &name,
+-                    &FramingMode::Byte,
+-                    &BlockingMode::Wait,
+-                    0,
+-                    named_pipes::DEFAULT_BUFFER_SIZE,
+-                    true,
+-                ) {
+-                    Ok(pipe) => pipe,
+-                    Err(_) => {
+-                        // The previous connection still holds the pipe name.
+-                        std::thread::sleep(std::time::Duration::from_millis(300));
+-                        continue;
+-                    }
+-                };
+-                if pipe.wait_for_client_connection_overlapped_blocking(&never).is_err() {
++        let clients = if shared.contains(&port) { SHARED_PORT_CLIENTS } else { 1 };
++        spawn_host_listener(name, port, clients, sender.clone());
++    }
++}
++
++/// Luzarix: a thread that accepts up to `clients` host clients at once on the pipe `name` and hands
++/// them to the device worker.
++fn spawn_host_listener(
++    name: String,
++    port: u32,
++    clients: u8,
++    sender: mpsc::UnboundedSender<(u32, PipeConnection)>,
++) {
++    let never = Event::new().expect("listener exit event");
++    std::thread::Builder::new()
++        .name(format!("vsock_listen_{port}"))
++        .spawn(move || loop {
++            let mut pipe = match named_pipes::create_server_pipe_instance(
++                &name,
++                &FramingMode::Byte,
++                &BlockingMode::Wait,
++                0,
++                named_pipes::DEFAULT_BUFFER_SIZE,
++                true,
++                clients,
++            ) {
++                Ok(pipe) => pipe,
++                Err(_) => {
++                    // The connections of now hold every place of the name.
++                    std::thread::sleep(std::time::Duration::from_millis(300));
+                     continue;
+                 }
+-                info!("vsock: host client connected for guest port {}", port);
+-                if sender.unbounded_send((port, pipe)).is_err() {
+-                    return;
+-                }
+-            })
+-            .expect("failed to start a vsock listener thread");
++            };
++            if pipe.wait_for_client_connection_overlapped_blocking(&never).is_err() {
++                continue;
++            }
++            info!("vsock: host client connected for guest port {}", port);
++            if sender.unbounded_send((port, pipe)).is_err() {
++                return;
++            }
++        })
++        .expect("failed to start a vsock listener thread");
++}
++
++#[cfg(test)]
++mod tests {
++    use std::time::Duration;
++    use std::time::Instant;
++
++    use super::*;
++
++    type Accepted = mpsc::UnboundedReceiver<(u32, PipeConnection)>;
++
++    fn listener(clients: u8) -> (String, Accepted) {
++        let name = format!(
++            r"\\.\pipe\luzarix-vsock-test-{}-{clients}",
++            std::process::id()
++        );
++        let (sender, accepted) = mpsc::unbounded();
++        spawn_host_listener(name.clone(), 5555, clients, sender);
++        (name, accepted)
++    }
++
++    /// Tries for `limit`, as a client does while no place is free.
++    fn connect(name: &str, limit: Duration) -> Option<PipeConnection> {
++        let end = Instant::now() + limit;
++        loop {
++            let client =
++                named_pipes::create_client_pipe(name, &FramingMode::Byte, &BlockingMode::Wait, true);
++            if client.is_ok() || Instant::now() > end {
++                return client.ok();
++            }
++            std::thread::sleep(Duration::from_millis(20));
++        }
++    }
++
++    fn next(accepted: &mut Accepted) -> PipeConnection {
++        let end = Instant::now() + Duration::from_secs(10);
++        loop {
++            if let Ok(Some((port, pipe))) = accepted.try_next() {
++                assert_eq!(port, 5555);
++                return pipe;
++            }
++            assert!(Instant::now() < end, "nobody was accepted");
++            std::thread::sleep(Duration::from_millis(20));
++        }
++    }
++
++    #[test]
++    fn a_port_has_one_client_at_a_time() {
++        let (name, mut accepted) = listener(1);
++        let first = connect(&name, Duration::from_secs(10)).expect("the first client");
++        let served = next(&mut accepted);
++        assert!(connect(&name, Duration::from_secs(1)).is_none());
++        drop((first, served));
++        assert!(connect(&name, Duration::from_secs(10)).is_some());
++    }
++
++    #[test]
++    fn a_shared_port_has_several_clients_at_once() {
++        let (name, mut accepted) = listener(3);
++        let mut held = Vec::new();
++        for _ in 0..3 {
++            let client = connect(&name, Duration::from_secs(10)).expect("a place is free");
++            held.push((client, next(&mut accepted)));
++        }
++        assert!(connect(&name, Duration::from_secs(1)).is_none());
++        held.remove(1);
++        assert!(connect(&name, Duration::from_secs(10)).is_some());
+     }
+ }
+-- 
+2.54.0.windows.1
+

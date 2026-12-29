@@ -1,0 +1,11 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+# Static musl builds of the guest programs (agentd, binfmt) with Rust's own linker. The output folder is the
+# developer's: a workspace's own `.cargo/config.toml` (not tracked) or CARGO_TARGET_DIR (ADR 0025).
+[target.x86_64-unknown-linux-musl]
+linker = "rust-lld"
+rustflags = ["-C", "link-self-contained=yes", "-C", "target-feature=+crt-static"]
+
+[target.aarch64-unknown-linux-musl]
+linker = "rust-lld"
+rustflags = ["-C", "link-self-contained=yes", "-C", "target-feature=+crt-static"]

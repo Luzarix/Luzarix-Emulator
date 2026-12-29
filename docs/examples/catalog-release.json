@@ -1,0 +1,33 @@
+{
+  "$schema": "../catalog.schema.json",
+  "luz_catalog": "1.0",
+  "release": "0.1.0",
+  "channel": "dev",
+  "published": "2026-12-23",
+  "items": [
+    {
+      "kind": "runtime",
+      "id": "runtime-windows-x86_64",
+      "version": "0.1.0",
+      "description": "Example: luzvm and its helpers for Windows x86_64.",
+      "platform": { "os": "windows", "arch": "x86_64" },
+      "manifest": "runtime-windows-x86_64-0.1.0.pack.json",
+      "manifest_sha256": "4b1f6e0d3c2a9b8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f",
+      "size_bytes": 52428800,
+      "download_bytes": 20971520
+    },
+    {
+      "kind": "image",
+      "id": "android-17-x86_64-luz",
+      "version": "2026.12.6",
+      "description": "Example: Android 17 x86_64 of the project, no Google services.",
+      "platform": { "arch": "x86_64" },
+      "android": { "version": "17", "api_level": 37, "variant": "none" },
+      "requires": { "runtime": "0.1.0" },
+      "manifest": "android-17-x86_64-luz-2026.12.6.pack.json",
+      "manifest_sha256": "5c2a7f1e0d3b9c8a7f6e5d4c3b2a1f0e9d8c7b6a5f4e3d2c1b0a9f8e7d6c5b4a",
+      "size_bytes": 2577399808,
+      "download_bytes": 1181116006
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright 2026 The Luzarix Authors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Screen kept on: the devices that boot with androidboot.luzarix.screen=kept_on (luzvm, device spec
+     `keep_screen_on`, the Emulator Manager's devices shown in a window). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.luzarix.overlay.screenkepton">
+    <application android:hasCode="false" />
+    <overlay
+        android:targetPackage="android"
+        android:isStatic="true"
+        android:priority="11"
+        android:requiredSystemPropertyName="ro.boot.luzarix.screen"
+        android:requiredSystemPropertyValue="kept_on" />
+</manifest>

@@ -1,0 +1,26 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+# luzarix-binfmt-arm64: binfmt_misc interpreter in front of the Digitalis runner (stage A3).
+# Static musl, x86_64; no dependencies; own workspace.
+[package]
+name = "luzarix-binfmt"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[[bin]]
+name = "luzarix-binfmt-arm64"
+path = "src/main.rs"
+
+[workspace]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[dependencies]
+libc = "0.2"

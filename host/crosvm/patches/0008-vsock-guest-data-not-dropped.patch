@@ -1,0 +1,53 @@
+From 1ffb8d89832631ba1d8069eefaf9a070a0a0fdf8 Mon Sep 17 00:00:00 2001
+From: The Luzarix Authors <noreply@luzarix.invalid>
+Date: Tue, 1 Dec 2026 14:09:53 +0200
+Subject: [PATCH] Luzarix 0008: vsock guest data never dropped (Windows):
+ per-port queue bounded by the guest's credit, not by packets
+
+---
+ .../device_virtio_vsock/src/sys/windows/vsock.rs   | 14 +++++++++-----
+ 1 file changed, 9 insertions(+), 5 deletions(-)
+
+diff --git a/devices/device_virtio_vsock/src/sys/windows/vsock.rs b/devices/device_virtio_vsock/src/sys/windows/vsock.rs
+index 211a398..0b06081 100644
+--- a/devices/device_virtio_vsock/src/sys/windows/vsock.rs
++++ b/devices/device_virtio_vsock/src/sys/windows/vsock.rs
+@@ -1053,7 +1053,11 @@ impl Worker {
+                 SelectResult::Finished(Some(packet)) => {
+                     let port = PortPair::from_tx_header(&packet.0);
+                     let queue = packet_queues.entry(port).or_insert_with(|| {
+-                        let (send, recv) = mpsc::channel(CHANNEL_SIZE);
++                        // Luzarix: unbounded in packets, bounded in bytes by the credit the guest
++                        // honours (it sends at most `buf_alloc` beyond our `fwd_cnt`, which grows only
++                        // once data reached the pipe). A bounded channel dropped packets of a burst
++                        // of small writes and broke the stream.
++                        let (send, recv) = mpsc::unbounded();
+                         let event_async = EventAsync::new(
+                             rx_queue_evt.try_clone().expect("Failed to clone event"),
+                             ex,
+@@ -1071,10 +1075,10 @@ impl Worker {
+                         );
+                         send
+                     });
+-                    // Try to send the packet. Do not block other ports if the queue is full.
+-                    if let Err(e) = queue.try_send(packet) {
++                    // Never blocks other ports; fails only when the port's processor has ended.
++                    if let Err(e) = queue.unbounded_send(packet) {
+                         error!(
+-                            "vsock: port {}: error sending packet to queue, dropping packet: {:?}",
++                            "vsock: port {}: port closed, dropping packet: {:?}",
+                             port, e
+                         )
+                     }
+@@ -1102,7 +1106,7 @@ impl Worker {
+     async fn process_tx_packets_for_port(
+         &self,
+         port: PortPair,
+-        mut packet_recv_queue: mpsc::Receiver<(virtio_vsock_hdr, Vec<u8>)>,
++        mut packet_recv_queue: mpsc::UnboundedReceiver<(virtio_vsock_hdr, Vec<u8>)>,
+         send_queue: &Arc<RwLock<Queue>>,
+         mut rx_queue_evt: EventAsync,
+         ex: &Executor,
+-- 
+2.54.0.windows.1
+

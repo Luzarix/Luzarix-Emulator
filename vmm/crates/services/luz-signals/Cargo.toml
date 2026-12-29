@@ -1,0 +1,18 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "luz-signals"
+description = "Pure signal models: motion, places, battery charge, the network choice, network conditions."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+getrandom.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

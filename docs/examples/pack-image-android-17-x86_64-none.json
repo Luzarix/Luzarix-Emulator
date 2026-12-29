@@ -1,0 +1,85 @@
+{
+  "$schema": "../pack.schema.json",
+  "luz_pack": "1.0",
+  "id": "android-17-x86_64-none",
+  "kind": "image",
+  "version": "2026.12.1",
+  "description": "Example: Android 17 x86_64, no Google services, profile minimal values in the overlay.",
+  "platform": {
+    "arch": "x86_64"
+  },
+  "lvb": {
+    "major": 1,
+    "minor_min": 1,
+    "minor_max": 1
+  },
+  "requires": {
+    "runtime": "0.1.0"
+  },
+  "android": {
+    "version": "17",
+    "api_level": 37,
+    "variant": "none",
+    "source": {
+      "branch": "aosp-android-latest-release",
+      "target": "aosp_cf_x86_64_only_phone-userdebug",
+      "build_id": "EXAMPLE.000000"
+    },
+    "signed_with": "luzarix.emulator.platform-keys"
+  },
+  "files": [
+    {
+      "path": "kernel",
+      "role": "kernel",
+      "url": "https://downloads.luzarix.example/emulator/android-17-x86_64-none/2026.12.1/kernel",
+      "sha256": "6923dd1bc0460082c5d55a831908c24a282860b7f1cd6c2b79cf1bc8857c639c",
+      "size_bytes": 17825792
+    },
+    {
+      "path": "initramfs.img",
+      "role": "initramfs",
+      "url": "https://downloads.luzarix.example/emulator/android-17-x86_64-none/2026.12.1/initramfs.img.zst",
+      "sha256": "9752c38a9065f7646ffaac3621d1fa2f7dbe726c7e12e511eac7fdb14d4e2a24",
+      "size_bytes": 9437184,
+      "compression": "zstd"
+    },
+    {
+      "path": "super.img",
+      "role": "super",
+      "url": "https://downloads.luzarix.example/emulator/android-17-x86_64-none/2026.12.1/super.img.zst",
+      "sha256": "73d1b1b1bc1dabfb97f216d897b7968e44b06457920f00f2dc6c1ed3be25ad4c",
+      "size_bytes": 1073741824,
+      "compression": "zstd"
+    },
+    {
+      "path": "vbmeta.img",
+      "role": "vbmeta",
+      "url": "https://downloads.luzarix.example/emulator/android-17-x86_64-none/2026.12.1/vbmeta.img",
+      "sha256": "a0c6f07a4b3a17fb9348db981de3c5602e2685d626599be1bd909195c694a57b",
+      "size_bytes": 65536
+    },
+    {
+      "path": "NOTICE.html",
+      "role": "license",
+      "url": "https://downloads.luzarix.example/emulator/android-17-x86_64-none/2026.12.1/NOTICE.html",
+      "sha256": "9368a7d21e018f64ae3327d2f25cd4d7693b2d85328e4bb680bcfcbd4c26b90e",
+      "size_bytes": 2097152
+    }
+  ],
+  "licenses": [
+    {
+      "spdx": "Apache-2.0",
+      "components": [
+        "AOSP platform",
+        "luzarix-agent"
+      ]
+    },
+    {
+      "spdx": "GPL-2.0-only",
+      "components": [
+        "Linux kernel"
+      ],
+      "sources_url": "https://downloads.luzarix.example/emulator/sources/"
+    }
+  ]
+}

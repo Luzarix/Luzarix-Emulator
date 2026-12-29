@@ -1,0 +1,46 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "luz-server"
+description = "The luzd service's API server: lea/1 sessions, methods, events, ownership rules."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+getrandom.workspace = true
+luz-api.workspace = true
+luz-config.workspace = true
+luz-control.workspace = true
+luz-diag.workspace = true
+luz-fetch.workspace = true
+luz-images.workspace = true
+luz-layers.workspace = true
+luz-library.workspace = true
+luz-platform.workspace = true
+luz-snapshot.workspace = true
+luz-probe.workspace = true
+luz-runner.workspace = true
+luz-signals.workspace = true
+luz-stream.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+tungstenite.workspace = true
+
+# TLS of the API over the network (ADR 0031): `aws-lc-rs` compiles C, which the macOS check on another host cannot.
+[target.'cfg(windows)'.dependencies]
+rcgen.workspace = true
+rustls.workspace = true
+
+[dev-dependencies]
+luz-api-client.workspace = true
+luz-fetch = { workspace = true, features = ["loopback"] }
+luz-runner = { workspace = true, features = ["fake"] }
+zip.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,17 @@
+{
+  "luz_recipe": "1.0",
+  "name": "My image",
+  "files": [
+    { "from": "files/welcome.txt", "to": "/product/etc/my-image/welcome.txt" },
+    { "from": "files/hello.sh", "to": "/product/bin/hello", "mode": "0755", "owner": "root:shell" }
+  ],
+  "properties": {
+    "debug.my_image.greeting": "hello"
+  },
+  "settings": {
+    "system": { "screen_off_timeout": "600000" }
+  },
+  "scripts": [
+    { "file": "scripts/first-start.sh", "run": "first_start" }
+  ]
+}

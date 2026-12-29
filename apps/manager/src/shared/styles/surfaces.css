@@ -1,0 +1,286 @@
+/* Copyright 2026 The Luzarix Authors */
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Surfaces and light. All of it is a still picture: gradients and shadows, painted once; no blur filter, no blend mode
+   and no backdrop filter, which would be worked out again whenever something moves behind them. */
+
+/* The colour a part is lit in. It names a meaning: the brand, a neighbour of it, or a state. */
+@property --lx-hue {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #8fb0ff;
+}
+[data-hue="brand"] { --lx-hue: var(--lx-blue-400); --lx-hue-text: var(--lx-blue-200); }
+[data-hue="cyan"] { --lx-hue: var(--lx-cyan); --lx-hue-text: var(--lx-cyan); }
+[data-hue="violet"] { --lx-hue: var(--lx-violet); --lx-hue-text: var(--lx-lilac); }
+[data-hue="success"] { --lx-hue: var(--lx-success); --lx-hue-text: var(--lx-success); }
+[data-hue="warning"] { --lx-hue: var(--lx-warning); --lx-hue-text: var(--lx-warning); }
+[data-hue="danger"] { --lx-hue: var(--lx-danger); --lx-hue-text: var(--lx-danger-text); }
+[data-hue="quiet"] { --lx-hue: #7c8dc0; --lx-hue-text: var(--lx-text-2); }
+
+@layer components {
+  /* A part whose state may change: its light goes over to the other colour. */
+  .lx-hued {
+    transition: --lx-hue 600ms var(--lx-ease-soft);
+  }
+  /* The plate of an icon and the body of a badge or an alert, in the hue. */
+  .lx-tint {
+    color: var(--lx-hue-text);
+    background: color-mix(in srgb, var(--lx-hue) 17%, transparent);
+  }
+  /* A raised surface: lighter than the ground, most of all along its top, where the light comes from. */
+  .lx-panel,
+  .lx-surface {
+    background: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--lx-surface-3) 96%, transparent),
+      color-mix(in srgb, var(--lx-surface-2) 95%, transparent) 42%,
+      color-mix(in srgb, var(--lx-surface-1) 95%, transparent)
+    );
+    border: 1px solid var(--lx-glass-border);
+    box-shadow: var(--lx-e-2);
+  }
+
+  /* What floats above everything: dialogs, menus, messages. Opaque, so that nothing shines through its text. */
+  .lx-float {
+    background: linear-gradient(180deg, var(--lx-surface-3), var(--lx-surface-2) 180px, color-mix(in srgb, var(--lx-surface-2) 55%, var(--lx-surface-1)));
+    border: 1px solid rgba(170, 192, 255, 0.2);
+    box-shadow: var(--lx-e-4);
+  }
+
+  /* The edge that catches the light from above: bright at the top, gone by the bottom, in the hue. */
+  .lx-lit-edge {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1px;
+    pointer-events: none;
+    background: linear-gradient(180deg, color-mix(in srgb, var(--lx-hue) 58%, transparent), rgba(255, 255, 255, 0.05) 34%, transparent 70%);
+    mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  }
+
+  /* A soft light as large as its element, in `--lx-light` (else the hue): fades along a gaussian curve and ends at its edge. */
+  .lx-soft-light {
+    --lx-shine: var(--lx-light, color-mix(in srgb, var(--lx-hue) 30%, transparent));
+    background-image: radial-gradient(
+      closest-side,
+      var(--lx-shine),
+      color-mix(in srgb, var(--lx-shine) 71%, transparent) 30%,
+      color-mix(in srgb, var(--lx-shine) 46%, transparent) 45%,
+      color-mix(in srgb, var(--lx-shine) 25%, transparent) 60%,
+      color-mix(in srgb, var(--lx-shine) 11%, transparent) 75%,
+      color-mix(in srgb, var(--lx-shine) 4%, transparent) 90%,
+      transparent
+    );
+  }
+
+  /* Large type: bright at the top, receding below. */
+  .lx-heading-fade {
+    background: linear-gradient(180deg, #ffffff 15%, rgba(200, 212, 238, 0.78) 100%);
+    background-clip: text;
+    color: transparent;
+  }
+  .lx-aurora-text {
+    background: linear-gradient(100deg, #b9ccff 0%, #5b8cff 32%, #35d0e6 66%, #9a85ff 100%);
+    background-clip: text;
+    color: transparent;
+  }
+
+  /* Film grain: breaks up the steps of large dark gradients. */
+  .lx-noise {
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .8  0 0 0 0 .86  0 0 0 0 1  2.4 0 0 0 -.9'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+    opacity: 0.02;
+  }
+
+  /* A page that scrolls under its head: what goes up fades out instead of being cut. */
+  .lx-scroll {
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+    padding-top: 14px;
+    mask-image: linear-gradient(180deg, transparent, #000 14px);
+  }
+  /* A bar floats under it: the lower end fades out too. */
+  .lx-scroll[data-barred] {
+    mask-image: linear-gradient(180deg, transparent, #000 14px, #000 calc(100% - 14px), transparent);
+  }
+
+  /* The mark of a radio button or a tick box in the brand's colours: a lit plate with a white core. */
+  .lx-mark {
+    appearance: none;
+    display: inline-grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+    cursor: inherit;
+    border: 1px solid var(--lx-control);
+    background: color-mix(in srgb, var(--lx-ink) 60%, transparent);
+    transition: background-color 180ms var(--lx-ease), border-color 180ms var(--lx-ease);
+  }
+  .lx-mark::after {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: #fff;
+    scale: 0;
+    transition: scale 180ms var(--lx-ease);
+  }
+  .lx-mark[type="checkbox"]::after {
+    width: 4px;
+    height: 8px;
+    margin-top: -2px;
+    border-radius: 0;
+    background: none;
+    border: solid #fff;
+    border-width: 0 2px 2px 0;
+    rotate: 45deg;
+  }
+  .lx-mark:checked {
+    border-color: var(--lx-blue-300);
+    background: var(--lx-blue-500);
+  }
+  .lx-mark:checked::after {
+    scale: 1;
+  }
+  .lx-mark:focus-visible {
+    outline: none;
+    box-shadow: var(--lx-glow-focus);
+  }
+
+  /* A slider: a thin well, the part behind the handle lit. `--lx-share`: 0 to 100 %. */
+  .lx-slider {
+    appearance: none;
+    height: 32px;
+    background: linear-gradient(90deg, var(--lx-blue-500), var(--lx-blue-400) var(--lx-share), var(--lx-control) var(--lx-share)) center / 100% 4px no-repeat;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  .lx-slider::-webkit-slider-thumb {
+    appearance: none;
+    width: 16px;
+    height: 16px;
+    border-radius: 999px;
+    background: #fff;
+    box-shadow: 0 0 0 4px rgba(91, 140, 255, 0.3), 0 1px 4px rgba(3, 6, 20, 0.6);
+  }
+  .lx-slider:focus-visible {
+    outline: none;
+  }
+  .lx-slider:focus-visible::-webkit-slider-thumb {
+    box-shadow: 0 0 0 2px var(--lx-canvas), 0 0 0 5px var(--lx-blue-300);
+  }
+
+  .lx-skeleton {
+    background: linear-gradient(180deg, color-mix(in srgb, var(--lx-surface-3) 60%, transparent), color-mix(in srgb, var(--lx-surface-1) 70%, transparent));
+  }
+
+  /* A choice list in the program's own look where the web view can (`appearance: base-select`), else the system's. */
+  .lx-select,
+  .lx-select::picker(select) {
+    appearance: base-select;
+  }
+  .lx-select::picker-icon {
+    display: none;
+  }
+  .lx-select::picker(select) {
+    margin-block: 6px;
+    padding: 6px;
+    border-radius: 16px;
+    border: 1px solid rgba(170, 192, 255, 0.2);
+    background: linear-gradient(180deg, var(--lx-surface-3), var(--lx-surface-2) 180px, color-mix(in srgb, var(--lx-surface-2) 55%, var(--lx-surface-1)));
+    box-shadow: var(--lx-e-4);
+    color: var(--lx-text-1);
+  }
+  .lx-select option {
+    min-height: 36px;
+    padding: 6px 10px;
+    border-radius: 10px;
+    background: transparent;
+    font-size: 13px;
+  }
+  .lx-select option:is(:hover, :focus-visible) {
+    background: rgba(255, 255, 255, 0.09);
+    outline: none;
+  }
+  /* As in the program's other lists: the mark at the end of the line. */
+  .lx-select option::checkmark {
+    order: 1;
+    margin-left: auto;
+    color: var(--lx-blue-300);
+  }
+}
+
+/* The ground of a window: the deep indigo with the brand's light from above, and the planet's edge below. The planet is
+   one gradient as large as what can be seen of it. `data-lit`: something runs, and its light comes up. */
+@layer components {
+  .lx-ground {
+    background:
+      radial-gradient(58% 70% at 12% -12%, rgba(46, 91, 240, 0.34), transparent 70%),
+      radial-gradient(46% 62% at 100% 8%, rgba(123, 92, 255, 0.17), transparent 72%),
+      var(--lx-canvas);
+  }
+  /* The page's content stands before the planet's edge: it steps back, so that no bright line runs between the cards. */
+  .lx-horizon {
+    position: absolute;
+    inset: 0;
+    transition: opacity 700ms var(--lx-ease-soft), transform 700ms var(--lx-ease-soft);
+  }
+  .lx-horizon[data-back] {
+    opacity: 0.16;
+    transform: translateY(44px);
+  }
+  .lx-planet {
+    --lx-radius: max(1500px, 130vw);
+    position: absolute;
+    inset: auto 0 0;
+    height: calc(var(--lx-rise) + 260px);
+    pointer-events: none;
+  }
+  .lx-planet > * {
+    position: absolute;
+    inset: 0;
+  }
+  .lx-planet-body {
+    background: radial-gradient(
+      circle var(--lx-radius) at 50% calc(100% - var(--lx-rise) + var(--lx-radius)),
+      var(--lx-abyss) calc(100% - 210px),
+      #0a1433 calc(100% - 78px),
+      #11225a calc(100% - 22px),
+      #1b3280 calc(100% - 2px),
+      transparent 100%
+    );
+    mask: radial-gradient(72% 130% at 50% 100%, #000 40%, transparent);
+  }
+  .lx-planet-rim {
+    opacity: 0.4;
+    background: radial-gradient(
+      circle calc(var(--lx-radius) + 230px) at 50% calc(100% - var(--lx-rise) + var(--lx-radius)),
+      transparent calc(100% - 232px),
+      rgba(237, 242, 255, 0.95) calc(100% - 230.5px),
+      rgba(143, 176, 255, 0.62) calc(100% - 228px),
+      rgba(91, 140, 255, 0.4) calc(100% - 206px),
+      rgba(46, 91, 240, 0.2) calc(100% - 150px),
+      rgba(123, 92, 255, 0.07) calc(100% - 80px),
+      transparent 100%
+    );
+    mask: radial-gradient(56% 160% at 50% 100%, #000 22%, transparent 96%);
+    transition: opacity 1.4s var(--lx-ease-soft);
+  }
+  .lx-planet-flare {
+    opacity: 0;
+    background:
+      radial-gradient(24% 34px at 50% calc(100% - var(--lx-rise)), rgba(143, 176, 255, 0.55), transparent),
+      radial-gradient(38% 110px at 50% calc(100% - var(--lx-rise)), rgba(46, 91, 240, 0.36), transparent);
+    transition: opacity 1.4s var(--lx-ease-soft);
+  }
+  /* The white core only where nothing stands before it. */
+  .lx-planet-core {
+    background: radial-gradient(13% 5px at 50% calc(100% - var(--lx-rise)), #fff, rgba(185, 204, 255, 0.7) 45%, transparent);
+  }
+  [data-lit] > .lx-planet-rim {
+    opacity: 1;
+  }
+  [data-lit] > .lx-planet-flare {
+    opacity: 1;
+  }
+}

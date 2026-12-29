@@ -1,0 +1,94 @@
+From 28706b8ed0f425d65c2b648bc0408db3e1e814c5 Mon Sep 17 00:00:00 2001
+From: The Luzarix Authors <noreply@luzarix.invalid>
+Date: Fri, 4 Dec 2026 16:21:04 +0200
+Subject: [PATCH] Luzarix 0011: frame rings take copies of gfxstream scanouts
+ (Windows)
+
+On Windows a flushed resource first goes to the renderer's own presentation
+(rutabaga resource_flush; gfxstream posts it to its display) and the scanout
+copy is skipped, so the frame rings of patch 0009 stayed empty with the
+gfxstream backend. A display backend can now say it needs frame copies
+(DisplayT::needs_frame_copies, true for the frame ring): the flush then takes
+the scanout path, which reads the resource into the ring's slot
+(transfer_read). Other backends are unchanged.
+
+---
+ devices/src/virtio/gpu/virtio_gpu.rs | 12 ++++++++----
+ gpu_display/src/gpu_display_ring.rs  |  6 ++++++
+ gpu_display/src/lib.rs               | 12 ++++++++++++
+ 3 files changed, 26 insertions(+), 4 deletions(-)
+
+diff --git a/devices/src/virtio/gpu/virtio_gpu.rs b/devices/src/virtio/gpu/virtio_gpu.rs
+index dc9034d..949c321 100644
+--- a/devices/src/virtio/gpu/virtio_gpu.rs
++++ b/devices/src/virtio/gpu/virtio_gpu.rs
+@@ -882,11 +882,15 @@ impl VirtioGpu {
+             return Ok(OkNoData);
+         }
+ 
++        // Luzarix: a display that needs frame copies (frame rings) takes the scanout copy below
++        // instead of the renderer's own presentation.
+         #[cfg(windows)]
+-        match self.rutabaga.resource_flush(resource_id) {
+-            Ok(_) => return Ok(OkNoData),
+-            Err(RutabagaError::MagmaGpuError(RutabagaUnsupported)) => {}
+-            Err(e) => return Err(ErrRutabaga(e)),
++        if !self.display.borrow().needs_frame_copies() {
++            match self.rutabaga.resource_flush(resource_id) {
++                Ok(_) => return Ok(OkNoData),
++                Err(RutabagaError::MagmaGpuError(RutabagaUnsupported)) => {}
++                Err(e) => return Err(ErrRutabaga(e)),
++            }
+         }
+ 
+         let resource = self
+diff --git a/gpu_display/src/gpu_display_ring.rs b/gpu_display/src/gpu_display_ring.rs
+index 7b830ed..e028ef1 100644
+--- a/gpu_display/src/gpu_display_ring.rs
++++ b/gpu_display/src/gpu_display_ring.rs
+@@ -380,6 +380,12 @@ impl DisplayT for DisplayRing {
+             ring: Ring::create(&name, width, height)?,
+         }))
+     }
++
++    /// The rings hold copies: a renderer presenting on its own (gfxstream on Windows) would
++    /// leave them empty.
++    fn needs_frame_copies(&self) -> bool {
++        true
++    }
+ }
+ 
+ impl SysDisplayT for DisplayRing {}
+diff --git a/gpu_display/src/lib.rs b/gpu_display/src/lib.rs
+index 60ae76a..07ede26 100644
+--- a/gpu_display/src/lib.rs
++++ b/gpu_display/src/lib.rs
+@@ -343,6 +343,12 @@ trait DisplayT: AsRawDescriptor {
+     /// Frees a previously imported resource.
+     fn release_import(&mut self, _surface_id: u32, _import_id: u32) {}
+ 
++    /// True when the backend needs every scanout frame copied into its framebuffers, so the
++    /// renderer must not present resources on its own (Luzarix frame rings).
++    fn needs_frame_copies(&self) -> bool {
++        false
++    }
++
+     /// Releases a previously created surface.
+     fn release_surface(&mut self, _surface_id: u32) {}
+ }
+@@ -652,6 +658,12 @@ impl GpuDisplay {
+             .unwrap_or(false)
+     }
+ 
++    /// True when every scanout frame must be copied into this display's framebuffers (the
++    /// renderer must not present resources itself).
++    pub fn needs_frame_copies(&self) -> bool {
++        self.inner.needs_frame_copies()
++    }
++
+     /// Changes the visible contents of the identified surface to the contents of the framebuffer
+     /// last returned by `framebuffer_memory` for this surface.
+     pub fn flip(&mut self, surface_id: u32) {
+-- 
+2.54.0.windows.1
+

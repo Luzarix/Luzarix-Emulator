@@ -1,0 +1,18 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+# Spike: the same CPU-heavy workload built for x86_64 and aarch64 (static musl) to compare native speed with
+# ARM64 translation by Digitalis in the guest (WU-A1-07). Own workspace, not part of vmm/.
+[package]
+name = "translation-bench"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[workspace]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"

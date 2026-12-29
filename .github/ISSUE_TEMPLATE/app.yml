@@ -1,0 +1,43 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+name: An app does not work
+description: An app does not install, crashes or looks wrong on a device
+labels: [app]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        Apps that need Google Play services, Play Integrity or a certified device do not work: the images contain no Google
+        apps, and the emulator does not hide itself from apps.
+  - type: input
+    id: app
+    attributes:
+      label: App and its version
+      placeholder: org.example.app 1.2.3
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: Where the app can be downloaded
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+    validations:
+      required: true
+  - type: dropdown
+    id: graphics
+    attributes:
+      label: What draws the device
+      options:
+        - Graphics card
+        - Processor
+        - I do not know
+  - type: input
+    id: version
+    attributes:
+      label: Version of Luzarix Emulator
+      placeholder: 0.1.0
+    validations:
+      required: true

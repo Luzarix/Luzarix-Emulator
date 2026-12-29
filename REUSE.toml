@@ -1,0 +1,113 @@
+version = 1
+
+# Licences of the files that cannot carry a header comment (patches, JSON, lock files, snapshots, images) and of the
+# third-party files in this tree, in the format of the REUSE specification (reuse.software). Every other file names its
+# licence in a header (`ci/spdx.py --add`; the default is Apache-2.0). The checker (`ci/spdx.py`, part of
+# `ci/check.ps1`) takes the last annotation that matches a path (`precedence = "override"`), so the general ones come
+# first and the exceptions after them.
+
+# Everything else that takes no header: patches to gfxstream (Apache-2.0), documents, data, lock files, snapshots.
+[[annotations]]
+path = [
+    "host/gfxstream/patches/**",
+    "**/*.md",
+    "**/*.json",
+    "**/*.jsonl",
+    "**/*.lock",
+    "**/*.ivf",
+    "**/go.mod",
+    "**/go.sum",
+    "**/*.snap",
+    "**/*.txt",
+    "**/.gitignore",
+    ".gitattributes",
+    "NOTICE",
+    "REUSE.toml",
+    "vmm/crates/services/luz-hal-host/data/NOTICE.cuttlefish",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 The Luzarix Authors"
+SPDX-License-Identifier = "Apache-2.0"
+
+# Patches to crosvm: crosvm's own licence, so they can be offered upstream (ADR 0010).
+[[annotations]]
+path = "host/crosvm/patches/**"
+precedence = "override"
+SPDX-FileCopyrightText = "2026 The Luzarix Authors"
+SPDX-License-Identifier = "BSD-3-Clause"
+
+# Kernel config fragments and patches: the kernel's licence; the kernel sources go out next to each image.
+[[annotations]]
+path = ["rom/kernel/patches/**", "rom/kernel/*.fragment"]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 The Luzarix Authors"
+SPDX-License-Identifier = "GPL-2.0-only"
+
+# Patches to Mesa (the guest Vulkan driver): Mesa's licence.
+[[annotations]]
+path = "rom/packages/luzarix-gfxstream-vk/patches/**"
+precedence = "override"
+SPDX-FileCopyrightText = "2026 The Luzarix Authors"
+SPDX-License-Identifier = "MIT"
+
+# The brand: not under the Apache grant (ADR 0010).
+[[annotations]]
+path = ["apps/manager/src/assets/**", "apps/manager/src-tauri/icons/**", "apps/manager/src-tauri/nsis/*.bmp",
+        "docs/pictures/**"]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 The Luzarix Authors"
+SPDX-License-Identifier = "LicenseRef-Luzarix-Brand"
+
+# Third-party files kept in the tree, each with its own notice.
+[[annotations]]
+path = [
+    "vmm/crates/services/luz-signals/data/operators.json",
+    "vmm/crates/services/luz-signals/data/NOTICE.operators",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "2016 Peter Bakondy"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "vmm/crates/services/luz-hal-host/data/iccprofile.xml"
+precedence = "override"
+SPDX-FileCopyrightText = "The Android Open Source Project"
+SPDX-License-Identifier = "Apache-2.0"
+
+# The flags of the countries: a font of TalkJS, its pictures from Twemoji.
+[[annotations]]
+path = "apps/manager/src/shared/fonts/country-flags.woff2"
+precedence = "override"
+SPDX-FileCopyrightText = ["TalkJS", "Twitter, Inc and other contributors"]
+SPDX-License-Identifier = "MIT AND CC-BY-4.0"
+
+[[annotations]]
+path = "tools/release/licence_texts/WebView2.txt"
+precedence = "override"
+SPDX-FileCopyrightText = "Microsoft Corporation"
+SPDX-License-Identifier = "BSD-3-Clause"
+
+[[annotations]]
+path = "tools/release/licence_texts/NSIS.txt"
+precedence = "override"
+SPDX-FileCopyrightText = "1999-2026 NSIS contributors"
+SPDX-License-Identifier = "Zlib"
+
+[[annotations]]
+path = "rom/packages/luzarix-webview/LICENSE.chromium"
+precedence = "override"
+SPDX-FileCopyrightText = "2015 The Chromium Authors"
+SPDX-License-Identifier = "BSD-3-Clause"
+
+[[annotations]]
+path = "rom/packages/luzarix-gfxstream-vk/notices/minigbm-LICENSE"
+precedence = "override"
+SPDX-FileCopyrightText = "2017 The Chromium OS Authors"
+SPDX-License-Identifier = "BSD-3-Clause"
+
+# The Contributor Covenant, version 2.1 (contact address filled in).
+[[annotations]]
+path = "CODE_OF_CONDUCT.md"
+precedence = "override"
+SPDX-FileCopyrightText = "Contributor Covenant contributors"
+SPDX-License-Identifier = "CC-BY-4.0"

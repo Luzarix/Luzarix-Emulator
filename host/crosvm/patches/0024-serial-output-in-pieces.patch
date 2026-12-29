@@ -1,0 +1,271 @@
+From 00de0db55de90005655874bb212d138ff2995926 Mon Sep 17 00:00:00 2001
+From: The Luzarix Authors <noreply@luzarix.invalid>
+Date: Thu, 24 Dec 2026 08:49:17 +0200
+Subject: [PATCH] Luzarix 0024: a serial port writes to its named pipe in
+ pieces (Windows)
+
+A write to the pipe per byte took the guest's processor longer than leaving the guest for it. A thread of its own
+writes what came within a millisecond; the guest waits only when 1 MiB is on the way.
+---
+ devices/src/serial/sys/windows.rs        |  21 ++-
+ devices/src/serial/sys/windows/output.rs | 199 +++++++++++++++++++++++
+ 2 files changed, 218 insertions(+), 2 deletions(-)
+ create mode 100644 devices/src/serial/sys/windows/output.rs
+
+diff --git a/devices/src/serial/sys/windows.rs b/devices/src/serial/sys/windows.rs
+index 7799f31..eeab73a 100644
+--- a/devices/src/serial/sys/windows.rs
++++ b/devices/src/serial/sys/windows.rs
+@@ -2,6 +2,8 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++mod output;
++
+ use std::io;
+ use std::io::Write;
+ use std::thread;
+@@ -126,10 +128,21 @@ impl SerialDevice for Serial {
+             kill_evt: None,
+         };
+         let out_timestamp = false;
++        // Luzarix: not a write per byte.
++        let output: Box<dyn io::Write + Send> = match pipe_out
++            .try_clone()
++            .and_then(output::PipeOutput::new)
++        {
++            Ok(output) => Box::new(output),
++            Err(e) => {
++                error!("a serial port writes to its pipe byte by byte: {}", e);
++                Box::new(pipe_out)
++            }
++        };
+         Serial::new_common(
+             interrupt_evt,
+             None,
+-            Some(Box::new(pipe_out)),
++            Some(output),
+             out_timestamp,
+             system_params,
+         )
+@@ -277,7 +290,11 @@ mod tests {
+ 
+             let mut read_buf: [u8; 2] = [0; 2];
+ 
+-            assert_eq!(client_pipe.read(&mut read_buf).unwrap(), 2);
++            let mut read = client_pipe.read(&mut read_buf).unwrap();
++            if read == 1 {
++                read += client_pipe.read(&mut read_buf[1..]).unwrap();
++            }
++            assert_eq!(read, 2);
+             assert_eq!(read_buf, [b'T', b'D']);
+ 
+             // Check that pipe_in is the other end of client_pipe. It's not actually wired up to
+diff --git a/devices/src/serial/sys/windows/output.rs b/devices/src/serial/sys/windows/output.rs
+new file mode 100644
+index 0000000..e352501
+--- /dev/null
++++ b/devices/src/serial/sys/windows/output.rs
+@@ -0,0 +1,199 @@
++// Copyright 2026 The Luzarix Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++//! Luzarix: what the guest writes to a serial port goes to its named pipe in pieces, from a
++//! thread of its own. A write per byte took the guest's processor longer than leaving the guest
++//! for it: seconds of every boot, with everybody who prints to the kernel's log waiting.
++
++use std::io;
++use std::io::Write;
++use std::sync::Arc;
++use std::thread;
++use std::time::Duration;
++
++use base::error;
++use base::named_pipes::OverlappedWrapper;
++use base::named_pipes::PipeConnection;
++use sync::Condvar;
++use sync::Mutex;
++
++/// What the guest writes meanwhile goes with its first byte. A person at the console does not
++/// notice.
++const GATHERING: Duration = Duration::from_millis(1);
++/// The largest write, well below the pipe's own buffer.
++const PIECE: usize = 16 * 1024;
++/// A guest that writes faster than its reader reads waits when this much is on the way.
++const LIMIT: usize = 1024 * 1024;
++/// The last words of a guest have this long to leave.
++const LAST_WORDS: Duration = Duration::from_millis(200);
++
++#[derive(Default)]
++struct Waiting {
++    bytes: Vec<u8>,
++    /// The worker has a piece that is not written yet.
++    writing: bool,
++    ended: bool,
++}
++
++#[derive(Default)]
++struct Queue {
++    waiting: Mutex<Waiting>,
++    changed: Condvar,
++}
++
++/// The writing end of a serial port's pipe.
++pub(super) struct PipeOutput(Arc<Queue>);
++
++impl PipeOutput {
++    pub fn new(pipe: PipeConnection) -> io::Result<PipeOutput> {
++        let queue = Arc::new(Queue::default());
++        let written = queue.clone();
++        let overlapped = OverlappedWrapper::new(/* include_event= */ true)?;
++        thread::Builder::new()
++            .name("serial output".into())
++            .spawn(move || write_all(&written, pipe, overlapped))?;
++        Ok(PipeOutput(queue))
++    }
++}
++
++impl Write for PipeOutput {
++    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
++        let mut waiting = self.0.waiting.lock();
++        while waiting.bytes.len() >= LIMIT && !waiting.ended {
++            waiting = self.0.changed.wait(waiting);
++        }
++        let first = waiting.bytes.is_empty();
++        waiting.bytes.extend_from_slice(buf);
++        if first {
++            self.0.changed.notify_all();
++        }
++        Ok(buf.len())
++    }
++
++    fn flush(&mut self) -> io::Result<()> {
++        Ok(())
++    }
++}
++
++impl Drop for PipeOutput {
++    fn drop(&mut self) {
++        let mut waiting = self.0.waiting.lock();
++        waiting.ended = true;
++        self.0.changed.notify_all();
++        // The thread is not joined: a pipe that nobody reads would keep it.
++        let left = |waiting: &mut Waiting| !waiting.bytes.is_empty() || waiting.writing;
++        let _ = self
++            .0
++            .changed
++            .wait_timeout_while(waiting, LAST_WORDS, left);
++    }
++}
++
++fn write_all(queue: &Queue, mut pipe: PipeConnection, mut overlapped: OverlappedWrapper) {
++    let mut lost = false;
++    loop {
++        let mut waiting = queue.waiting.lock();
++        while waiting.bytes.is_empty() && !waiting.ended {
++            waiting = queue.changed.wait(waiting);
++        }
++        if !waiting.ended {
++            drop(waiting);
++            thread::sleep(GATHERING);
++            waiting = queue.waiting.lock();
++        }
++        let ended = waiting.ended;
++        let bytes = std::mem::take(&mut waiting.bytes);
++        waiting.writing = true;
++        drop(waiting);
++        // Whoever waited for room.
++        queue.changed.notify_all();
++
++        // Without a reader the bytes are dropped, as they were before.
++        let written = bytes
++            .chunks(PIECE)
++            .try_for_each(|piece| write_piece(&mut pipe, piece, &mut overlapped));
++        match written {
++            Ok(()) => lost = false,
++            Err(e) if !lost => {
++                error!("the output of a serial port has no reader: {}", e);
++                lost = true;
++            }
++            Err(_) => {}
++        }
++        queue.waiting.lock().writing = false;
++        if ended {
++            queue.changed.notify_all();
++            return;
++        }
++    }
++}
++
++fn write_piece(
++    pipe: &mut PipeConnection,
++    mut piece: &[u8],
++    overlapped: &mut OverlappedWrapper,
++) -> io::Result<()> {
++    while !piece.is_empty() {
++        // SAFETY: `piece` and `overlapped` outlive the operation: its result is waited for.
++        unsafe { pipe.write_overlapped(piece, overlapped) }?;
++        let count = pipe.get_overlapped_result(overlapped)? as usize;
++        if count == 0 {
++            return Err(io::ErrorKind::WriteZero.into());
++        }
++        piece = &piece[count.min(piece.len())..];
++    }
++    Ok(())
++}
++
++#[cfg(test)]
++mod tests {
++    use base::named_pipes::create_client_pipe;
++    use base::named_pipes::create_server_pipe;
++    use base::named_pipes::BlockingMode;
++    use base::named_pipes::FramingMode;
++    use base::named_pipes::DEFAULT_BUFFER_SIZE;
++
++    use super::*;
++
++    #[test]
++    fn bytes_arrive_in_order_and_in_pieces() {
++        let name = format!(r"\\.\pipe\crosvm_test_{}", rand::random::<u64>());
++        let framing = &FramingMode::Byte;
++        let blocking = &BlockingMode::Wait;
++        let server = create_server_pipe(&name, framing, blocking, 0, DEFAULT_BUFFER_SIZE, true);
++        let mut output = PipeOutput::new(server.expect("pipe")).expect("output");
++        let client = create_client_pipe(&name, framing, blocking, false).expect("client");
++        const BYTES: usize = 300_000;
++        let reader = thread::spawn(move || {
++            let (mut read, mut pieces) = (Vec::new(), 0);
++            let mut buffer = [0u8; 4096];
++            while read.len() < BYTES {
++                // SAFETY: a plain read into a buffer of bytes.
++                let count = unsafe { client.read(&mut buffer) }.expect("read");
++                read.extend_from_slice(&buffer[..count]);
++                pieces += 1;
++            }
++            (read, pieces)
++        });
++        for i in 0..BYTES {
++            output.write_all(&[(i % 251) as u8]).expect("write");
++        }
++        // The last bytes leave although the port is gone at once.
++        drop(output);
++        let (read, pieces) = reader.join().expect("reader");
++        assert!(read.iter().enumerate().all(|(i, b)| *b == (i % 251) as u8));
++        assert!(pieces < BYTES / 100, "{} pieces", pieces);
++    }
++
++    #[test]
++    fn a_pipe_without_a_reader_does_not_stop_the_guest() {
++        let name = format!(r"\\.\pipe\crosvm_test_{}", rand::random::<u64>());
++        let blocking = &BlockingMode::Wait;
++        let server = create_server_pipe(&name, &FramingMode::Byte, blocking, 0, 4096, true);
++        let mut output = PipeOutput::new(server.expect("pipe")).expect("output");
++        for _ in 0..3 * LIMIT / 1024 {
++            output.write_all(&[7; 1024]).expect("write");
++        }
++    }
++}
+-- 
+2.54.0.windows.1
+

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright 2026 The Luzarix Authors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!--
+  Luzarix board: radios whose host side the board does not have yet (UWB, Thread).
+  Their HAL services stay stopped (../init/luzarix-board.rc); with the features declared, system_server
+  would wait for those HALs forever, one blocked thread each. Remove an entry when its host side lands.
+
+  Bluetooth has no host side either, but its features stay: without an adapter pages of Android's Settings
+  (Accessibility, Connected devices) end. The adapter is off on a new device
+  (rom/packages/luzarix-overlays/bluetooth-off), and an adapter that is off waits for nothing.
+-->
+<config>
+    <unavailable-feature name="android.hardware.uwb" />
+    <unavailable-feature name="android.hardware.thread_network" />
+</config>

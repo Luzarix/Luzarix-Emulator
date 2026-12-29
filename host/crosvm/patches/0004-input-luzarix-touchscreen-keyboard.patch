@@ -1,0 +1,220 @@
+From ca6aa8f58320e9cae59ccfcb4c08c8ba818bc98a Mon Sep 17 00:00:00 2001
+From: The Luzarix Authors <noreply@luzarix.invalid>
+Date: Mon, 30 Nov 2026 04:21:52 +0200
+Subject: [PATCH] Luzarix 0004: Luzarix touchscreen (pressure, contact size)
+ and keyboard (phone keys)
+
+---
+ devices/src/virtio/input/defaults.rs | 90 +++++++++++++++++++++++++---
+ devices/src/virtio/input/mod.rs      | 36 +++++++++++
+ src/sys/windows.rs                   |  4 +-
+ 3 files changed, 121 insertions(+), 9 deletions(-)
+
+diff --git a/devices/src/virtio/input/defaults.rs b/devices/src/virtio/input/defaults.rs
+index 481904b..0c8edba 100644
+--- a/devices/src/virtio/input/defaults.rs
++++ b/devices/src/virtio/input/defaults.rs
+@@ -78,6 +78,18 @@ pub fn new_keyboard_config(idx: u32) -> VirtioInputConfig {
+     )
+ }
+ 
++/// The Luzarix keyboard: the default keys plus the phone keys of `LUZARIX_EXTRA_KEYS`.
++pub fn new_luzarix_keyboard_config(idx: u32) -> VirtioInputConfig {
++    VirtioInputConfig::new(
++        virtio_input_device_ids::new(0, 0, 0, 0),
++        "Luzarix Keyboard".to_string(),
++        format!("luzarix-keyboard-{idx}"),
++        virtio_input_bitmap::new([0u8; 128]),
++        keyboard_events(LUZARIX_EXTRA_KEYS),
++        BTreeMap::new(),
++    )
++}
++
+ /// Instantiates a VirtioInputConfig object with the default configuration for a collection of
+ /// switches.
+ pub fn new_switches_config(idx: u32) -> VirtioInputConfig {
+@@ -146,6 +158,49 @@ pub fn new_multi_touch_config(
+     )
+ }
+ 
++/// Luzarix touchscreen: a direct multi-touch screen whose contacts carry pressure and contact size
++/// (`ABS_MT_PRESSURE` 0-255, `ABS_MT_TOUCH_MAJOR` / `MINOR` in display pixels), so the guest reports a
++/// natural `MotionEvent` pressure and size. The feeder must send a pressure above 0 with every
++/// contact: Android treats a zero-pressure contact on a pressure-capable screen as hovering.
++pub fn new_luzarix_touch_config(
++    idx: u32,
++    width: u32,
++    height: u32,
++    name: Option<&str>,
++) -> VirtioInputConfig {
++    let name = name
++        .map(str::to_owned)
++        .unwrap_or(format!("Luzarix Touchscreen {idx}"));
++    let mut supported_events = default_multitouchscreen_events();
++    supported_events.insert(
++        EV_ABS,
++        virtio_input_bitmap::from_bits(&[
++            ABS_MT_SLOT,
++            ABS_MT_TRACKING_ID,
++            ABS_MT_POSITION_X,
++            ABS_MT_POSITION_Y,
++            ABS_MT_PRESSURE,
++            ABS_MT_TOUCH_MAJOR,
++            ABS_MT_TOUCH_MINOR,
++            ABS_X,
++            ABS_Y,
++        ]),
++    );
++    let mut absinfo = default_multitouchscreen_absinfo(width, height, 9, 65535);
++    let size = width.max(height);
++    absinfo.insert(ABS_MT_PRESSURE, virtio_input_absinfo::new(0, 255, 0, 0));
++    absinfo.insert(ABS_MT_TOUCH_MAJOR, virtio_input_absinfo::new(0, size, 0, 0));
++    absinfo.insert(ABS_MT_TOUCH_MINOR, virtio_input_absinfo::new(0, size, 0, 0));
++    VirtioInputConfig::new(
++        virtio_input_device_ids::new(0, 0, 0, 0),
++        name,
++        format!("luzarix-touchscreen-{idx}"),
++        virtio_input_bitmap::from_bits(&[INPUT_PROP_DIRECT]),
++        supported_events,
++        absinfo,
++    )
++}
++
+ /// Initializes a VirtioInputConfig object for a custom virtio-input device.
+ ///
+ /// # Arguments
+@@ -321,11 +376,8 @@ fn default_mouse_events() -> BTreeMap<u16, virtio_input_bitmap> {
+     supported_events
+ }
+ 
+-fn default_keyboard_events() -> BTreeMap<u16, virtio_input_bitmap> {
+-    let mut supported_events: BTreeMap<u16, virtio_input_bitmap> = BTreeMap::new();
+-    supported_events.insert(
+-        EV_KEY,
+-        virtio_input_bitmap::from_bits(&[
++/// Keys of the default virtio keyboard.
++const KEYBOARD_KEYS: &[u16] = &[
+             KEY_ESC,
+             KEY_1,
+             KEY_2,
+@@ -435,8 +487,28 @@ fn default_keyboard_events() -> BTreeMap<u16, virtio_input_bitmap> {
+             KEY_VOLUMEDOWN,
+             KEY_VOLUMEUP,
+             KEY_BACK,
+-        ]),
+-    );
++];
++
++/// Phone keys the Luzarix keyboard adds (Android: APP_SWITCH, SEARCH, META, media, camera, wake-up).
++const LUZARIX_EXTRA_KEYS: &[u16] = &[
++    KEY_APPSELECT,
++    KEY_SEARCH,
++    KEY_LEFTMETA,
++    KEY_RIGHTMETA,
++    KEY_WAKEUP,
++    KEY_SLEEP,
++    KEY_CAMERA,
++    KEY_PLAYPAUSE,
++    KEY_NEXTSONG,
++    KEY_PREVIOUSSONG,
++    KEY_BRIGHTNESSDOWN,
++    KEY_BRIGHTNESSUP,
++];
++
++fn keyboard_events(extra: &[u16]) -> BTreeMap<u16, virtio_input_bitmap> {
++    let keys: Vec<u16> = KEYBOARD_KEYS.iter().chain(extra).copied().collect();
++    let mut supported_events: BTreeMap<u16, virtio_input_bitmap> = BTreeMap::new();
++    supported_events.insert(EV_KEY, virtio_input_bitmap::from_bits(&keys));
+     supported_events.insert(
+         EV_REP,
+         virtio_input_bitmap::from_bits(&[REP_DELAY, REP_PERIOD]),
+@@ -448,6 +520,10 @@ fn default_keyboard_events() -> BTreeMap<u16, virtio_input_bitmap> {
+     supported_events
+ }
+ 
++fn default_keyboard_events() -> BTreeMap<u16, virtio_input_bitmap> {
++    keyboard_events(&[])
++}
++
+ fn default_switch_events() -> BTreeMap<u16, virtio_input_bitmap> {
+     let mut supported_events: BTreeMap<u16, virtio_input_bitmap> = BTreeMap::new();
+     supported_events.insert(
+diff --git a/devices/src/virtio/input/mod.rs b/devices/src/virtio/input/mod.rs
+index 28db247..d9b2046 100644
+--- a/devices/src/virtio/input/mod.rs
++++ b/devices/src/virtio/input/mod.rs
+@@ -762,6 +762,26 @@ where
+     ))
+ }
+ 
++/// Creates the Luzarix touchscreen: multi-touch with pressure and contact size
++/// (`defaults::new_luzarix_touch_config`).
++pub fn new_luzarix_touch<T>(
++    idx: u32,
++    source: T,
++    width: u32,
++    height: u32,
++    name: Option<&str>,
++    virtio_features: u64,
++) -> Result<Input<SocketEventSource<T>>>
++where
++    T: Read + Write + AsRawDescriptor + Send + 'static,
++{
++    Ok(Input::new(
++        defaults::new_luzarix_touch_config(idx, width, height, name),
++        Some(SocketEventSource::new(source)),
++        virtio_features,
++    ))
++}
++
+ /// Creates a new virtio trackpad device which supports (single) touch, primary and secondary
+ /// buttons as well as X and Y axis.
+ pub fn new_trackpad<T>(
+@@ -834,6 +854,22 @@ where
+     ))
+ }
+ 
++/// Creates the Luzarix keyboard (`defaults::new_luzarix_keyboard_config`).
++pub fn new_luzarix_keyboard<T>(
++    idx: u32,
++    source: T,
++    virtio_features: u64,
++) -> Result<Input<SocketEventSource<T>>>
++where
++    T: Read + Write + AsRawDescriptor + Send + 'static,
++{
++    Ok(Input::new(
++        defaults::new_luzarix_keyboard_config(idx),
++        Some(SocketEventSource::new(source)),
++        virtio_features,
++    ))
++}
++
+ /// Creates a new virtio device for switches.
+ pub fn new_switches<T>(
+     idx: u32,
+diff --git a/src/sys/windows.rs b/src/sys/windows.rs
+index 2116792..93e76b6 100644
+--- a/src/sys/windows.rs
++++ b/src/sys/windows.rs
+@@ -723,7 +723,7 @@ fn create_virtio_input_event_devices(
+                 height,
+                 name,
+             } if path.to_string_lossy().starts_with(r"\\.\pipe\") => {
+-                let dev = virtio::input::new_multi_touch(
++                let dev = virtio::input::new_luzarix_touch(
+                     devs.len() as u32 + 100,
+                     external_input_channel(path)?,
+                     width.unwrap_or(cfg.display_input_width.unwrap_or(DEFAULT_TOUCH_DEVICE_WIDTH)),
+@@ -735,7 +735,7 @@ fn create_virtio_input_event_devices(
+                 devs.push(("multi_touch", VirtioDeviceStub { dev: Box::new(dev), jail: None }));
+             }
+             InputDeviceOption::Keyboard { path } if path.to_string_lossy().starts_with(r"\\.\pipe\") => {
+-                let dev = virtio::input::new_keyboard(
++                let dev = virtio::input::new_luzarix_keyboard(
+                     devs.len() as u32 + 100,
+                     external_input_channel(path)?,
+                     virtio::base_features(cfg.protection_type),
+-- 
+2.54.0.windows.1
+

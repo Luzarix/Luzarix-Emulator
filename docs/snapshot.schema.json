@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:luzarix:snapshot:1",
+  "title": "Luzarix Emulator snapshot manifest, format 1",
+  "description": "manifest.json of one saved state of a device. Contract: docs/snapshot.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format_version", "created_at", "luzvm", "disk"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "format_version": { "const": 1 },
+    "name": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", "description": "Absent for the state a suspended device goes on from." },
+    "created_at": { "type": "string", "format": "date-time" },
+    "luzvm": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+", "description": "Version of the runtime that wrote it." },
+    "disk": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bytes"],
+      "properties": {
+        "bytes": { "type": "integer", "minimum": 0 },
+        "modified_ms": { "type": "integer", "minimum": 0, "description": "With the disk left in the device's folder: when it was last written, ms since the Unix epoch. Absent when the snapshot has a copy of its own." }
+      }
+    },
+    "memory": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["guest_mib", "machine", "files"],
+      "description": "The running Android. Absent: the disk alone, of a device that was off.",
+      "properties": {
+        "guest_mib": { "type": "integer", "minimum": 1024 },
+        "machine": { "$ref": "#/$defs/machine" },
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "bytes"],
+            "properties": {
+              "path": { "$ref": "#/$defs/file" },
+              "bytes": { "type": "integer", "minimum": 0 }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "machine": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["crosvm_sha256", "host", "settings", "layers", "command_sha256"],
+      "description": "What Android has seen of the machine; only the same one goes on.",
+      "properties": {
+        "crosvm_sha256": { "$ref": "#/$defs/sha256" },
+        "host": { "type": "object", "additionalProperties": { "type": "string" }, "description": "The computer: processor and build of the system." },
+        "settings": { "type": "object", "description": "The device's settings that Android notices." },
+        "layers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "bytes", "modified_ms"],
+            "properties": {
+              "path": { "type": "string" },
+              "bytes": { "type": "integer", "minimum": 0 },
+              "modified_ms": { "type": "integer", "minimum": 0 }
+            }
+          }
+        },
+        "command_sha256": { "$ref": "#/$defs/sha256", "description": "Over crosvm's command line and environment." }
+      }
+    },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "file": { "type": "string", "pattern": "^(?!/)(?!.*(^|/)\\.\\.(/|$))[A-Za-z0-9._/-]+$", "description": "Path relative to the snapshot folder." }
+  }
+}

@@ -1,0 +1,24 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+# `root: false` of the device's configuration (ADR 0030, ro.boot.luzarix.root=off): adbd does not become root and
+# `su` does not run. A safety switch, not a disguise: the build stays userdebug and every property says so; the agent
+# keeps its rights (it is the device's own hardware service). Nothing of it is on the user's disk: the next start with
+# root on gives it back.
+
+# A file that cannot be executed over /system/xbin/su, before any program of the user runs.
+service luzarix-root-off /product/bin/luzarix-agentd root-off
+    user root
+    group root
+    seclabel u:r:luzarix_agent:s0
+    disabled
+    oneshot
+    stdio_to_kmsg
+
+on post-fs-data && property:ro.boot.luzarix.root=off
+    exec_start luzarix-root-off
+
+# `adb root` sets the property, then adbd ends and starts again, and reads it once: it finds 0. The restart ends an adbd
+# that was quicker than this action.
+on property:service.adb.root=1 && property:ro.boot.luzarix.root=off
+    setprop service.adb.root 0
+    restart luzarix-adbd

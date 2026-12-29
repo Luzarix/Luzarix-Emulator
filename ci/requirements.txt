@@ -1,0 +1,7 @@
+# Python tools of ci/ and tests/ (pinned).
+jsonschema==4.26.0
+pytest==9.1.1
+PyYAML==6.0.3
+# tools/release: compress and sign the packs of a release (never shipped).
+cryptography==50.0.2
+zstandard==0.25.0

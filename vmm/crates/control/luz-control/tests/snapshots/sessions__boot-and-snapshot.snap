@@ -1,0 +1,41 @@
+---
+source: crates/control/luz-control/tests/sessions.rs
+expression: "transcript.join(\"\\n\")"
+---
+client request Number(1) session.hello
+server response Number(1) session.hello result
+client request Number(2) vm.status
+server response Number(2) vm.status result
+server event vm.state_changed
+server event vm.boot_completed
+server event agent.health_changed
+client request Number(3) vm.status
+server response Number(3) vm.status result
+client request Number(4) vm.resume
+server response Number(4) vm.resume "vm_state"
+client request Number(5) display.info
+server response Number(5) display.info result
+client request Number(6) input.touch
+server response Number(6) input.touch result
+client request Number(7) input.text
+server response Number(7) input.text result
+client request Number(8) gnss.location.set
+server response Number(8) gnss.location.set result
+client request Number(9) sensor.set
+server response Number(9) sensor.set result
+client request Number(10) modem.sms.deliver
+server response Number(10) modem.sms.deliver result
+client request Number(11) display.screenshot
+server response Number(11) display.screenshot result
+client request Number(12) snapshot.save
+server response Number(12) snapshot.save result
+client request Number(13) snapshot.list
+server response Number(13) snapshot.list result
+client request Number(14) vm.teleport rejected "method_not_found"
+server response Number(14) vm.teleport "method_not_found"
+client request Number(15) vm.stats
+server response Number(15) vm.stats result
+client request Number(16) vm.shutdown
+server event vm.state_changed
+server response Number(16) vm.shutdown result
+server event vm.state_changed

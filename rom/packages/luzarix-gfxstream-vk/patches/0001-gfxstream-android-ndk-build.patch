@@ -1,0 +1,95 @@
+diff -ruN a/src/android_stub/nativewindow_stub.cpp b/src/android_stub/nativewindow_stub.cpp
+--- a/src/android_stub/nativewindow_stub.cpp	2026-12-18 04:47:23.000000000 +0000
++++ b/src/android_stub/nativewindow_stub.cpp	2026-12-18 07:24:04.483312796 +0000
+@@ -44,6 +44,31 @@
+    return NULL;
+ }
+ 
++int
++AHardwareBuffer_lock(AHardwareBuffer *buffer, uint64_t usage, int32_t fence,
++                     const ARect *rect, void **outVirtualAddress)
++{
++   return 0;
++}
++
++int
++AHardwareBuffer_unlock(AHardwareBuffer *buffer, int32_t *fence)
++{
++   return 0;
++}
++
++int
++AHardwareBuffer_getId(const AHardwareBuffer *buffer, uint64_t *outId)
++{
++   return 0;
++}
++
++enum ADataSpace
++AHardwareBuffer_getDataSpace(const AHardwareBuffer *buffer)
++{
++   return ADATASPACE_UNKNOWN;
++}
++
+ void
+ ANativeWindow_acquire(ANativeWindow *window)
+ {
+diff -ruN a/src/gfxstream/guest/connection-manager/meson.build b/src/gfxstream/guest/connection-manager/meson.build
+--- a/src/gfxstream/guest/connection-manager/meson.build	2026-12-18 04:47:23.000000000 +0000
++++ b/src/gfxstream/guest/connection-manager/meson.build	2026-12-18 07:24:04.471177648 +0000
+@@ -9,7 +9,7 @@
+     'VirtioGpuPipeStream.cpp',
+ )
+ 
+-if with_platform_android
++if with_platform_android and dep_android_aemu_qemupipe.found()
+   files_libconnection_manager += files('QemuPipeStream.cpp')
+ else
+   files_libconnection_manager += files('QemuPipeStreamStub.cpp')
+diff -ruN a/src/gfxstream/guest/meson.build b/src/gfxstream/guest/meson.build
+--- a/src/gfxstream/guest/meson.build	2026-12-18 04:47:23.000000000 +0000
++++ b/src/gfxstream/guest/meson.build	2026-12-18 07:24:04.461466030 +0000
+@@ -49,9 +49,6 @@
+     gfxstream_guest_args += '-DEND2END_TESTS'
+ endif
+ 
+-if with_platform_android
+-    gfxstream_guest_args += '-DGFXSTREAM_ENABLE_GUEST_GOLDFISH'
+-endif
+ 
+ #====================================#
+ #   Standard deps                    #
+@@ -85,12 +82,17 @@
+     gfxstream_guest_args += '-DVK_USE_PLATFORM_ANDROID_KHR'
+     dep_android_base = dependency('android-base')
+     dep_android_arect = dependency('android-arect')
+-    dep_android_aemu_base = dependency('android-aemu-base')
+-    dep_android_aemu_gl_codec = dependency('android-aemu-gl-codec')
+-    dep_android_aemu_qemupipe = dependency('android-aemu-qemupipe')
+-    dep_android_aemu_ringbuffer = dependency('android-aemu-ringbuffer')
+-    dep_android_aemu_rc_encoder = dependency('android-aemu-rc-encoder')
++    dep_android_aemu_base = dependency('android-aemu-base', required: false)
++    dep_android_aemu_gl_codec = dependency('android-aemu-gl-codec', required: false)
++    dep_android_aemu_qemupipe = dependency('android-aemu-qemupipe', required: false)
++    dep_android_aemu_ringbuffer = dependency('android-aemu-ringbuffer', required: false)
++    dep_android_aemu_rc_encoder = dependency('android-aemu-rc-encoder', required: false)
+ 
++    # Goldfish (the Android Emulator's pipe and address space) only with the AEMU libraries of an AOSP
++    # build; an NDK build has only the virtio-gpu transport.
++    if dep_android_aemu_qemupipe.found()
++        gfxstream_guest_args += '-DGFXSTREAM_ENABLE_GUEST_GOLDFISH'
++    endif
+     gfxstream_deps += dep_android
+     gfxstream_deps += [
+         dep_android_base,
+diff -ruN a/src/gfxstream/guest/vulkan/meson.build b/src/gfxstream/guest/vulkan/meson.build
+--- a/src/gfxstream/guest/vulkan/meson.build	2026-12-18 04:47:23.000000000 +0000
++++ b/src/gfxstream/guest/vulkan/meson.build	2026-12-18 07:24:04.473466670 +0000
+@@ -1,7 +1,7 @@
+ # Copyright 2022 Android Open Source Project
+ # SPDX-License-Identifier: MIT
+ 
+-if with_platform_android
++if with_platform_android and dep_android_aemu_rc_encoder.found()
+     dep_gfxstream_stubs = null_dep
+ else
+     subdir('stubs')

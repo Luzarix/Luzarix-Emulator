@@ -1,0 +1,45 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+# luzarix-agent (ADR 0003): root daemon on vsock 9900, host authenticated with the per-instance key
+# from console port 13. Domain `luzarix_agent` (product sepolicy).
+
+service luzarix-agent /product/bin/luzarix-agentd
+    class core
+    user root
+    group root system
+    seclabel u:r:luzarix_agent:s0
+    stdio_to_kmsg
+
+# The device's layers (ADR 0012): a user's package of system apps under /product and /system_ext, from the
+# read-only disks the runtime attaches (ro.boot.luzarix.layers), before system_server reads the partitions. The
+# agent mounts the layers and names each overlay; init mounts the overlays (they open files with the mounter's
+# credentials, and every domain may use init's). A partition no layer carries has no overlay (its mount fails).
+# With the mounts the agent sets the properties the layers' recipes ask for (ADR 0033); init has loaded the persistent
+# ones of the device before this. The daemon above does the rest of a recipe after the boot.
+service luzarix-layers /product/bin/luzarix-agentd layers
+    user root
+    group root
+    seclabel u:r:luzarix_agent:s0
+    disabled
+    oneshot
+    stdio_to_kmsg
+
+on post-fs-data && property:ro.boot.luzarix.layers=*
+    exec_start luzarix-layers
+    mount overlay overlay /product ro ${ro.luzarix.layers.product}
+    mount overlay overlay /system_ext ro ${ro.luzarix.layers.system_ext}
+
+# A setting a new device needs before Android starts for the first time (the agent's `watchlist.rs`, ADR 0039). The folder
+# is made as Android makes it, which finds it there.
+service luzarix-first-settings /product/bin/luzarix-agentd first-settings
+    user root
+    group root
+    seclabel u:r:luzarix_agent:s0
+    disabled
+    oneshot
+    stdio_to_kmsg
+
+on post-fs-data
+    mkdir /data/system/users 0775 system system
+    mkdir /data/system/users/0 0700 system system
+    exec_start luzarix-first-settings

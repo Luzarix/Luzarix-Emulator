@@ -1,0 +1,42 @@
+---
+source: bins/luzctl/src/args_pull.rs
+expression: "parsed.join(\"\\n\\n\")"
+---
+catalog
+    Ok(Pull(Catalog { refresh: false }))
+
+catalog --refresh
+    Ok(Pull(Catalog { refresh: true }))
+
+images pull android-17-x86_64-luz
+    Ok(Pull(Image { image: "android-17-x86_64-luz", version: None }))
+
+images pull android-17-x86_64-luz --version 2026.12.6
+    Ok(Pull(Image { image: "android-17-x86_64-luz", version: Some("2026.12.6") }))
+
+images pull
+    Err("usage: luzctl images pull <image> [--version V]")
+
+runtime list
+    Ok(Pull(RuntimeList))
+
+runtime pull
+    Ok(Pull(Runtime { version: None }))
+
+runtime pull --version 0.1.0
+    Ok(Pull(Runtime { version: Some("0.1.0") }))
+
+runtime start
+    Err("unknown runtime command `start`")
+
+pull cancel android-17-x86_64-luz@2026.12.6
+    Ok(Pull(Cancel { item: "android-17-x86_64-luz@2026.12.6" }))
+
+pull
+    Err("usage: luzctl pull cancel <id>@<version>")
+
+network operators --country DE
+    Ok(NetworkOperators { country: Some("DE") })
+
+network
+    Err("usage: luzctl network operators [--country CC]")

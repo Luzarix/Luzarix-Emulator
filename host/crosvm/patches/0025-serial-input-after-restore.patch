@@ -1,0 +1,99 @@
+From 9f7a465d0d6469187275d0356bc8e40401aff594 Mon Sep 17 00:00:00 2001
+From: The Luzarix Authors <noreply@luzarix.invalid>
+Date: Thu, 24 Dec 2026 14:22:26 +0200
+Subject: [PATCH] Luzarix 0025: a serial port is heard after a restore though
+ input came during it
+
+The serial port is restored before the interrupt controller. Input that came in between raised an interrupt that the
+controller dropped, and a pending interrupt is never raised a second time: the guest ran on and never read its console
+again. The port raises a pending interrupt when it goes on.
+
+---
+ devices/src/serial.rs | 57 +++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 57 insertions(+)
+
+diff --git a/devices/src/serial.rs b/devices/src/serial.rs
+index 6fbf846..777df57 100644
+--- a/devices/src/serial.rs
++++ b/devices/src/serial.rs
+@@ -609,6 +609,14 @@ impl Suspendable for Serial {
+             if self.input.is_some() {
+                 self.spawn_input_thread();
+             }
++            // Luzarix: input that came while the machine stood still raised its interrupt then. The
++            // interrupt controller may not have been restored yet and dropped it, and a pending
++            // interrupt is never raised a second time: the guest would hear nothing any more. One
++            // too many does no harm.
++            if self.interrupt_identification & IIR_NONE_BIT == 0 {
++                self.trigger_interrupt()
++                    .context("failed to raise the pending interrupt")?;
++            }
+         }
+         Ok(())
+     }
+@@ -619,6 +627,7 @@ mod tests {
+     use std::io;
+     use std::sync::Arc;
+ 
++    use base::EventWaitResult;
+     use hypervisor::ProtectionType;
+     use sync::Mutex;
+ 
+@@ -714,6 +723,54 @@ mod tests {
+         assert_eq!(data[0], b'c');
+     }
+ 
++    fn port_for_input(intr_evt: &Event) -> Serial {
++        Serial::new(
++            ProtectionType::Unprotected,
++            intr_evt.try_clone().unwrap(),
++            None,
++            Some(Box::new(SharedBuffer::new())),
++            None,
++            Default::default(),
++            Vec::new(),
++        )
++    }
++
++    /// Luzarix.
++    #[test]
++    fn input_that_came_during_a_restore_is_heard_after_it() {
++        let mut saved = port_for_input(&Event::new().unwrap());
++        saved.write(serial_bus_address(IER), &[IER_RECV_BIT]);
++        saved.sleep().unwrap();
++        let state = saved.snapshot().unwrap();
++
++        let intr_evt = Event::new().unwrap();
++        let mut serial = port_for_input(&intr_evt);
++        serial.sleep().unwrap();
++        serial.restore(state).unwrap();
++        serial.queue_input_bytes(b"a").unwrap();
++        // The interrupt controller takes the event, but it is not restored yet and drops it.
++        intr_evt.wait().unwrap();
++
++        serial.wake().unwrap();
++        let raised = intr_evt.wait_timeout(Duration::from_secs(10)).unwrap();
++        assert_eq!(raised, EventWaitResult::Signaled);
++        let mut data = [0u8; 1];
++        serial.read(serial_bus_address(DATA), &mut data);
++        assert_eq!(data, *b"a");
++    }
++
++    /// Luzarix.
++    #[test]
++    fn a_port_without_input_wakes_without_an_interrupt() {
++        let intr_evt = Event::new().unwrap();
++        let mut serial = port_for_input(&intr_evt);
++        serial.write(serial_bus_address(IER), &[IER_RECV_BIT]);
++        serial.sleep().unwrap();
++        serial.wake().unwrap();
++        let raised = intr_evt.wait_timeout(Duration::from_millis(50)).unwrap();
++        assert_eq!(raised, EventWaitResult::TimedOut);
++    }
++
+     #[test]
+     fn serial_input_sleep_snapshot_restore_wake() {
+         let intr_evt = Event::new().unwrap();
+-- 
+2.54.0.windows.1
+

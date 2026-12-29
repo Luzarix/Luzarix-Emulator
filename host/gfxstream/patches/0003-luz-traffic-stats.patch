@@ -1,0 +1,307 @@
+diff --git a/host/CMakeLists.txt b/host/CMakeLists.txt
+index 4d2a192..225a563 100644
+--- a/host/CMakeLists.txt
++++ b/host/CMakeLists.txt
+@@ -81,6 +81,7 @@ set(stream-server-core-sources
+     channel_stream.cpp
+     color_buffer.cpp
+     frame_buffer.cpp
++    luz_stats.cpp
+     read_buffer.cpp
+     render_channel_impl.cpp
+     render_control.cpp
+diff --git a/host/luz_stats.cpp b/host/luz_stats.cpp
+new file mode 100644
+index 0000000..12065cd
+--- /dev/null
++++ b/host/luz_stats.cpp
+@@ -0,0 +1,104 @@
++// Copyright 2026 The Luzarix Authors
++// SPDX-License-Identifier: Apache-2.0
++
++#include "luz_stats.h"
++
++#include <chrono>
++#include <new>
++
++#ifdef _WIN32
++#include <windows.h>
++
++#include <string>
++#endif
++
++namespace gfxstream {
++namespace luz {
++namespace {
++
++constexpr uint32_t kMagic = 0x5453474C;  // "LGST"
++constexpr uint32_t kVersion = 2;
++constexpr uint64_t kSlowReplyUs = 16000;
++static_assert(sizeof(Stats) == 64 + 16 * kOpcodeSlots && sizeof(Stats) <= 4096, "layout 2");
++
++Stats* create() {
++    void* memory = nullptr;
++#ifdef _WIN32
++    const std::wstring name = L"Local\\luzarix-gfxstream-" + std::to_wstring(GetCurrentProcessId());
++    HANDLE section = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 4096,
++                                        name.c_str());
++    if (section) {
++        memory = MapViewOfFile(section, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(Stats));
++        // The section lives as long as the process: the handle is never closed.
++    }
++#endif
++    if (!memory) {
++        static Stats local;
++        memory = &local;
++    }
++    Stats* stats = new (memory) Stats();
++    stats->magic = kMagic;
++    stats->version = kVersion;
++    return stats;
++}
++
++uint64_t nowUs() {
++    return std::chrono::duration_cast<std::chrono::microseconds>(
++               std::chrono::steady_clock::now().time_since_epoch())
++        .count();
++}
++
++thread_local uint64_t tLastReadUs = 0;
++thread_local uint32_t tOpcode = 0;
++
++void countOpcode(Stats* s, uint32_t opcode) {
++    if (!opcode) {
++        return;
++    }
++    for (uint32_t probe = 0; probe < kOpcodeSlots; ++probe) {
++        OpcodeSlot& slot = s->opcodes[(opcode + probe) % kOpcodeSlots];
++        uint32_t seen = slot.opcode.load(std::memory_order_relaxed);
++        if (seen == 0 && slot.opcode.compare_exchange_strong(seen, opcode, std::memory_order_relaxed)) {
++            seen = opcode;
++        }
++        if (seen == opcode) {
++            add(slot.replies);
++            return;
++        }
++    }
++}
++
++}  // namespace
++
++Stats* stats() {
++    static Stats* instance = create();
++    return instance;
++}
++
++void setOpcode(uint32_t opcode) { tOpcode = opcode; }
++
++void onRead() {
++    add(stats()->reads);
++    tLastReadUs = nowUs();
++}
++
++void onReply(size_t bytes) {
++    Stats* s = stats();
++    add(s->replies);
++    add(s->replyBytes, bytes);
++    countOpcode(s, tOpcode);
++    if (!tLastReadUs) {
++        return;
++    }
++    const uint64_t delay = nowUs() - tLastReadUs;
++    if (delay > kSlowReplyUs) {
++        add(s->slowReplies);
++    }
++    uint64_t seen = s->maxReplyUs.load(std::memory_order_relaxed);
++    while (delay > seen &&
++           !s->maxReplyUs.compare_exchange_weak(seen, delay, std::memory_order_relaxed)) {
++    }
++}
++
++}  // namespace luz
++}  // namespace gfxstream
+diff --git a/host/luz_stats.h b/host/luz_stats.h
+new file mode 100644
+index 0000000..3d7f7f7
+--- /dev/null
++++ b/host/luz_stats.h
+@@ -0,0 +1,70 @@
++// Copyright 2026 The Luzarix Authors
++// SPDX-License-Identifier: Apache-2.0
++//
++// Luzarix: counters of the guest <-> host command traffic, kept in a named shared section
++// `Local\luzarix-gfxstream-<process id>` (Windows) so a benchmark can read them while the device
++// runs. Layout version 2, every field little-endian:
++//
++//   0  uint32 magic 0x5453474C ("LGST")    4  uint32 version (2)
++//   8  uint64 frames        scanout frames: stream_renderer_flush, or a copy into a frame ring's
++//                           shared texture (stream_renderer_luz_copy_to_shared, the path of crosvm's rings)
++//  16  uint64 reads         command batches the render threads took from the guest's rings
++//  24  uint64 replies       replies written back to the guest: the guest waits for each one, so
++//                           this is the number of synchronous guest -> host calls
++//  32  uint64 reply_bytes
++//  40  uint64 sleeps        a render thread found its ring empty and went to sleep: the guest's next
++//                           command has to notify the host (a VM exit) to wake it
++//  48  uint64 slow_replies  replies written more than 16 ms after the batch that asked for them
++//  56  uint64 max_reply_us  the longest of those delays; a reader may write 0 to start a new window
++//  64  240 x { uint32 opcode, uint32 reserved, uint64 replies }: replies per command opcode (Vulkan
++//      OP_vk*, renderControl OP_rc*), open addressing; opcode 0 = a free slot
++//
++// Counting costs one relaxed atomic add per event (plus a short probe of the opcode table per reply).
++
++#pragma once
++
++#include <atomic>
++#include <cstdint>
++
++namespace gfxstream {
++namespace luz {
++
++constexpr uint32_t kOpcodeSlots = 240;
++
++struct OpcodeSlot {
++    std::atomic<uint32_t> opcode;
++    uint32_t reserved;
++    std::atomic<uint64_t> replies;
++};
++
++struct Stats {
++    uint32_t magic;
++    uint32_t version;
++    std::atomic<uint64_t> frames;
++    std::atomic<uint64_t> reads;
++    std::atomic<uint64_t> replies;
++    std::atomic<uint64_t> replyBytes;
++    std::atomic<uint64_t> sleeps;
++    std::atomic<uint64_t> slowReplies;
++    std::atomic<uint64_t> maxReplyUs;
++    OpcodeSlot opcodes[kOpcodeSlots];
++};
++
++// Never null: without a shared section the counters live in the process.
++Stats* stats();
++
++// The command a decoder of this thread is about to run (its reply is counted under it).
++void setOpcode(uint32_t opcode);
++
++// A render thread took a command batch from its ring.
++void onRead();
++
++// A render thread wrote a reply of `bytes` to the guest.
++void onReply(size_t bytes);
++
++inline void add(std::atomic<uint64_t>& counter, uint64_t value = 1) {
++    counter.fetch_add(value, std::memory_order_relaxed);
++}
++
++}  // namespace luz
++}  // namespace gfxstream
+diff --git a/host/renderControl_dec/renderControl_dec.cpp b/host/renderControl_dec/renderControl_dec.cpp
+index 42666a6..f8808dd 100644
+--- a/host/renderControl_dec/renderControl_dec.cpp
++++ b/host/renderControl_dec/renderControl_dec.cpp
+@@ -23,6 +23,8 @@
+ #include <string.h>
+ 
+ #include "renderControl_opcodes.h"
++
++#include "luz_stats.h"
+ #include "gfxstream/common/logging.h"
+ #include "gfxstream/host/ChecksumCalculatorThreadInfo.h"
+ #include "gfxstream/host/ProtocolUtils.h"
+@@ -59,6 +61,7 @@ size_t renderControl_decoder_context_t::decode(void *buf, size_t len, IOStream *
+         // calculation parameters.
+         const size_t checksumSize = checksumCalc->checksumByteSize();
+         const bool useChecksum = checksumSize > 0;
++		gfxstream::luz::setOpcode(opcode);
+ 		switch(opcode) {
+ 		case OP_rcGetRendererVersion: {
+ 			gfxstream::base::beginTrace("rcGetRendererVersion decode");
+diff --git a/host/ring_stream.cpp b/host/ring_stream.cpp
+index caac2d2..bcca844 100644
+--- a/host/ring_stream.cpp
++++ b/host/ring_stream.cpp
+@@ -14,6 +14,8 @@
+ 
+ #include "ring_stream.h"
+ 
++#include "luz_stats.h"
++
+ #include <assert.h>
+ #include <memory.h>
+ 
+@@ -219,6 +221,9 @@ void* RingStream::allocBuffer(size_t minSize) {
+ }
+ 
+ int RingStream::commitBuffer(size_t size) {
++    if (size) {
++        luz::onReply(size);
++    }
+     size_t sent = 0;
+     auto data = mWriteBuffer.data();
+ 
+@@ -431,6 +436,7 @@ const unsigned char* RingStream::readRaw(void* buf, size_t* inout_len) {
+                                      __ATOMIC_RELEASE);
+                     continue;
+                 }
++                luz::add(luz::stats()->sleeps);  // Luzarix: the guest must notify this thread
+ 
+                 bool sleeping = false;
+                 do {
+@@ -468,6 +474,7 @@ const unsigned char* RingStream::readRaw(void* buf, size_t* inout_len) {
+ 
+     *inout_len = count;
+     ++mXmits;
++    luz::onRead();
+     mTotalRecv += count;
+ 
+     __atomic_store_n(mContext.host_state, ASG_HOST_STATE_RENDERING, __ATOMIC_RELEASE);
+diff --git a/host/virtio_gpu_gfxstream_renderer.cpp b/host/virtio_gpu_gfxstream_renderer.cpp
+index 9d402b7..13d21d8 100644
+--- a/host/virtio_gpu_gfxstream_renderer.cpp
++++ b/host/virtio_gpu_gfxstream_renderer.cpp
+@@ -34,6 +34,7 @@ extern "C" {
+ #endif
+ #include "render-utils/Renderer.h"
+ #include "render-utils/RenderLib.h"
++#include "luz_stats.h"
+ #include "render_thread.h"
+ #include "virtio_gpu_frontend.h"
+ #include "vulkan/vk_common_operations.h"
+@@ -468,6 +469,7 @@ VG_EXPORT int stream_renderer_resource_get_info(int res_handle,
+ }
+ 
+ VG_EXPORT void stream_renderer_flush(uint32_t res_handle) {
++    gfxstream::luz::add(gfxstream::luz::stats()->frames);
+     GFXSTREAM_TRACE_EVENT(GFXSTREAM_TRACE_STREAM_RENDERER_CATEGORY, "stream_renderer_flush()");
+ 
+     sFrontend()->flushResource(res_handle);
+@@ -494,6 +496,7 @@ VG_EXPORT int stream_renderer_luz_adapter_luid(uint64_t* luid) {
+ VG_EXPORT int stream_renderer_luz_copy_to_shared(uint32_t res_handle, void* texture,
+                                                  uint32_t width, uint32_t height, void* fence,
+                                                  uint64_t value) {
++    gfxstream::luz::add(gfxstream::luz::stats()->frames);  // a scanout frame of the frame ring
+     auto emulation = FrameBuffer::getFB() ? FrameBuffer::getFB()->luzEmulationVk() : nullptr;
+     if (!emulation ||
+         !emulation->luzCopyColorBufferToShared(res_handle, texture, width, height, fence, value)) {
+diff --git a/host/vulkan/vk_decoder.cpp b/host/vulkan/vk_decoder.cpp
+index 8197c98..40f60be 100644
+--- a/host/vulkan/vk_decoder.cpp
++++ b/host/vulkan/vk_decoder.cpp
+@@ -30,6 +30,8 @@
+ 
+ #include "vk_decoder.h"
+ 
++#include "luz_stats.h"
++
+ #include <cstring>
+ #include <functional>
+ #include <optional>
+@@ -194,6 +196,7 @@ size_t VkDecoder::Impl::decode(void* buf, size_t len, IOStream* ioStream,
+         }
+ 
+         gfx_logger.recordCommandExecution();
++        gfxstream::luz::setOpcode(opcode);
+ 
+         switch (opcode) {
+ #ifdef VK_BASE_VERSION_1_0

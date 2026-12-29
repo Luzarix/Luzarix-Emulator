@@ -1,0 +1,46 @@
+[
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 1, "method": "session.hello", "params": {
+    "client": "luzctl/0.1.0", "versions": ["1.9"], "events": ["image.import_progress", "image.added"] } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 1, "result": {
+    "version": "1.9", "server": "luzd/0.1.0", "client": "luzctl",
+    "methods": ["session.hello", "images.list", "images.import", "images.delete", "images.prepare", "devices.create"],
+    "events": ["image.import_progress", "image.added"] } } },
+
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 2, "method": "images.import", "params": {
+    "path": "C:/images/system-arm64.img", "base": "android-17-x86_64-luz" } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 2, "error": {
+    "code": -32602, "message": "the image cannot be imported: the system is for arm64, the board needs x86_64",
+    "data": { "kind": "invalid_params", "retryable": false } } } },
+
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 3, "method": "images.import", "params": {
+    "path": "C:/images/system.img.gz", "base": "android-17-x86_64-luz", "id": "my-android" } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "method": "image.import_progress", "params": {
+    "path": "C:/images/system.img.gz", "stage": "unpack", "percent": 40 } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "method": "image.import_progress", "params": {
+    "path": "C:/images/system.img.gz", "stage": "check", "percent": 100 } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "method": "image.import_progress", "params": {
+    "path": "C:/images/system.img.gz", "stage": "copy", "percent": 62 } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "method": "image.added", "params": {
+    "id": "my-android", "version": "1.0", "android": "17", "api_level": 37, "arch": "x86_64",
+    "variant": "imported", "description": "", "features": ["guest_vulkan"], "source": "imported", "size_bytes": 2612224000,
+    "made_of": { "base": "android-17-x86_64-luz", "base_version": "2026.12.24", "system": "system.img.gz",
+      "build": "CP2A.260605.016", "notes": ["the system has no Luzarix agent: no clipboard"] },
+    "devices": 0, "installed_at_ms": 1798018000000 } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 3, "result": {
+    "id": "my-android", "version": "1.0", "android": "17", "api_level": 37, "arch": "x86_64",
+    "variant": "imported", "description": "", "features": ["guest_vulkan"], "source": "imported", "size_bytes": 2612224000,
+    "made_of": { "base": "android-17-x86_64-luz", "base_version": "2026.12.24", "system": "system.img.gz",
+      "build": "CP2A.260605.016", "notes": ["the system has no Luzarix agent: no clipboard"] },
+    "devices": 0, "installed_at_ms": 1798018000000 } } },
+
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 4, "method": "images.delete",
+    "params": { "image": "android-17-x86_64-luz" } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 4, "error": {
+    "code": -32009, "message": "other images are made of it", "data": { "kind": "conflict", "retryable": false,
+      "detail": "my-android" } } } },
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 5, "method": "images.prepare",
+    "params": { "image": "my-android" } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 5, "error": {
+    "code": -32002, "message": "image `my-android` cannot give a copied device an identity of its own: it has no Luzarix agent",
+    "data": { "kind": "not_supported", "retryable": false, "detail": "no_agent" } } } }
+]

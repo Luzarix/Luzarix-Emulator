@@ -1,0 +1,302 @@
+{
+  "$schema": "../lvb.schema.json",
+  "lvb": "1.1",
+  "revision": 3,
+  "name": "lvb-x86-64-minimal",
+  "description": "x86_64 board, profile minimal: the weak PC (6 GB RAM, 3 CPU, no GPU) runs one such device.",
+  "arch": "x86_64",
+  "profile": "minimal",
+  "cpu": {
+    "count": 2,
+    "required_features": [
+      "avx2",
+      "xsave"
+    ]
+  },
+  "memory": {
+    "size_mib": 2048
+  },
+  "interrupts": {
+    "controller": "x2apic",
+    "msi": "msi-x"
+  },
+  "clock": {
+    "sources": [
+      "hyperv-reference-tsc",
+      "hyperv-stimer"
+    ]
+  },
+  "boot": {
+    "protocol": "direct",
+    "hardware_description": "acpi",
+    "power_interface": "acpi",
+    "bootconfig": true,
+    "cmdline": [
+      "console=hvc0",
+      "loglevel=4"
+    ]
+  },
+  "transport": "pci",
+  "disks": [
+    {
+      "role": "misc",
+      "device": "virtio-blk",
+      "readonly": false,
+      "gpt_disk": "os",
+      "queues": 2
+    },
+    {
+      "role": "boot",
+      "device": "virtio-blk",
+      "readonly": true,
+      "gpt_disk": "os",
+      "slotted": true,
+      "queues": 2
+    },
+    {
+      "role": "init_boot",
+      "device": "virtio-blk",
+      "readonly": true,
+      "gpt_disk": "os",
+      "slotted": true,
+      "queues": 2
+    },
+    {
+      "role": "vendor_boot",
+      "device": "virtio-blk",
+      "readonly": true,
+      "gpt_disk": "os",
+      "slotted": true,
+      "queues": 2
+    },
+    {
+      "role": "vbmeta",
+      "device": "virtio-blk",
+      "readonly": true,
+      "gpt_disk": "os",
+      "slotted": true,
+      "queues": 2
+    },
+    {
+      "role": "vbmeta_system",
+      "device": "virtio-blk",
+      "readonly": true,
+      "gpt_disk": "os",
+      "slotted": true,
+      "queues": 2
+    },
+    {
+      "role": "vbmeta_vendor_dlkm",
+      "device": "virtio-blk",
+      "readonly": true,
+      "gpt_disk": "os",
+      "slotted": true,
+      "queues": 2
+    },
+    {
+      "role": "vbmeta_system_dlkm",
+      "device": "virtio-blk",
+      "readonly": true,
+      "gpt_disk": "os",
+      "slotted": true,
+      "queues": 2
+    },
+    {
+      "role": "super",
+      "device": "virtio-blk",
+      "readonly": true,
+      "shared": true,
+      "gpt_disk": "os",
+      "queues": 2
+    },
+    {
+      "role": "userdata",
+      "device": "virtio-blk",
+      "readonly": false,
+      "gpt_disk": "os",
+      "queues": 2,
+      "discard": true
+    },
+    {
+      "role": "metadata",
+      "device": "virtio-blk",
+      "readonly": false,
+      "gpt_disk": "os",
+      "queues": 2
+    },
+    {
+      "role": "frp",
+      "device": "virtio-blk",
+      "readonly": false,
+      "gpt_disk": "os",
+      "queues": 2
+    }
+  ],
+  "devices": [
+    {
+      "type": "virtio-console",
+      "id": "console0",
+      "ports": 20
+    },
+    {
+      "type": "virtio-vsock",
+      "id": "vsock0",
+      "guest_cid": 3
+    },
+    {
+      "type": "virtio-rng",
+      "id": "rng0"
+    },
+    {
+      "type": "virtio-input",
+      "id": "touch0",
+      "kind": "multitouch"
+    },
+    {
+      "type": "virtio-input",
+      "id": "keyboard0",
+      "kind": "keyboard"
+    },
+    {
+      "type": "virtio-net",
+      "id": "net-mobile",
+      "role": "mobile",
+      "queues": 1,
+      "features": [
+        "csum",
+        "guest-csum",
+        "tso",
+        "mrg-rxbuf"
+      ]
+    },
+    {
+      "type": "virtio-gpu",
+      "id": "gpu0",
+      "mode": "2d",
+      "displays": [
+        {
+          "width": 720,
+          "height": 1280,
+          "dpi": 320,
+          "refresh_hz": 30
+        }
+      ],
+      "pci_slot": 2
+    },
+    {
+      "type": "vmgenid",
+      "id": "vmgenid0"
+    },
+    {
+      "type": "rtc",
+      "id": "rtc0",
+      "model": "cmos"
+    },
+    {
+      "type": "pvpanic",
+      "id": "pvpanic0"
+    }
+  ],
+  "channels": {
+    "console": [
+      {
+        "index": 0,
+        "name": "kernel-console"
+      },
+      {
+        "index": 1,
+        "name": "serial-console"
+      },
+      {
+        "index": 2,
+        "name": "serial-logging"
+      },
+      {
+        "index": 3,
+        "name": "keymaster"
+      },
+      {
+        "index": 4,
+        "name": "gatekeeper"
+      },
+      {
+        "index": 5,
+        "name": "bluetooth"
+      },
+      {
+        "index": 6,
+        "name": "gnss"
+      },
+      {
+        "index": 7,
+        "name": "location"
+      },
+      {
+        "index": 8,
+        "name": "confirmationui"
+      },
+      {
+        "index": 9,
+        "name": "uwb"
+      },
+      {
+        "index": 10,
+        "name": "oemlock"
+      },
+      {
+        "index": 11,
+        "name": "keymint"
+      },
+      {
+        "index": 12,
+        "name": "nfc"
+      },
+      {
+        "index": 13,
+        "name": "luzarix-agent-key"
+      },
+      {
+        "index": 14,
+        "name": "mcu-control"
+      },
+      {
+        "index": 15,
+        "name": "mcu-uart"
+      },
+      {
+        "index": 16,
+        "name": "ti50-tpm"
+      },
+      {
+        "index": 17,
+        "name": "jcardsimulator"
+      },
+      {
+        "index": 18,
+        "name": "sensors-control"
+      },
+      {
+        "index": 19,
+        "name": "sensors-data"
+      }
+    ],
+    "vsock": [
+      {
+        "port": 5555,
+        "name": "adbd"
+      },
+      {
+        "port": 9600,
+        "name": "modem"
+      },
+      {
+        "port": 6600,
+        "name": "tombstones"
+      },
+      {
+        "port": 9900,
+        "name": "luzarix-agent"
+      }
+    ]
+  }
+}

@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# The Luzarix guest kernel: what differs from the GKI configuration of the source image (its IKCONFIG) and the
+# virtual device fragments of common-modules/virtual-device.
+
+# Our build, by name (`uname -r`: 6.12.74-luzarix).
+CONFIG_LOCALVERSION="-luzarix"
+
+# One build makes the kernel and every module, so every module is signed with the build's key, as GKI signs its
+# own. (virtual_device_core.fragment turns signing off: Cuttlefish builds its modules apart from the GKI kernel.)
+CONFIG_MODULE_SIG_ALL=y
+
+# Hyper-V guest support on Windows Hypervisor Platform (crosvm patch 0010): hypercall page, reference TSC page,
+# direct synthetic timers, hypercalls for TLB flush and IPIs, enlightened APIC. No VMBus devices exist on the
+# board, so the VMBus device drivers stay off.
+CONFIG_HYPERV=y
+# CONFIG_HYPERV_UTILS is not set
+# CONFIG_HYPERV_BALLOON is not set
+# CONFIG_HYPERV_STORAGE is not set
+# CONFIG_HYPERV_NET is not set
+# CONFIG_HYPERV_KEYBOARD is not set
+# CONFIG_HYPERV_VSOCKETS is not set
+# CONFIG_FB_HYPERV is not set
+# CONFIG_DRM_HYPERV is not set
+# CONFIG_HID_HYPERV_MOUSE is not set
+# CONFIG_PCI_HYPERV is not set

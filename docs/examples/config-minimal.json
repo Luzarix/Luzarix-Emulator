@@ -1,0 +1,8 @@
+{
+  "$schema": "../config.schema.json",
+  "luz_config": "1.0",
+  "profile": "minimal",
+  "image": {
+    "id": "android-17-x86_64-none"
+  }
+}

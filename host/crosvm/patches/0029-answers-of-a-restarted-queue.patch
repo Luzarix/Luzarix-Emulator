@@ -1,0 +1,102 @@
+From b1702250d74429fdbfc8ef39599a15316b9e7a1a Mon Sep 17 00:00:00 2001
+From: The Luzarix Authors <noreply@luzarix.invalid>
+Date: Fri, 25 Dec 2026 08:21:06 +0200
+Subject: [PATCH] Luzarix 0029: a restarted queue answers where it ended
+
+SET_VRING_BASE names the next message to take, and the handler took it for the next place to answer as well. That holds only
+for a device without messages in work. One that was stopped for a save with messages taken and not answered (sound does
+so all the time) went on with the used index too far ahead: the driver saw entries nobody wrote, and the queue was dead
+until the guest's next boot.
+
+The used index is in guest memory, and the vhost-user specification says to take it from there; the frontend already does
+so when it takes a queue back. The handler now reads it when a split queue is started. This holds for every device behind
+vhost-user, not only for sound.
+---
+ .../src/virtio/vhost_user_backend/handler.rs  | 44 +++++++++++++++++--
+ 1 file changed, 40 insertions(+), 4 deletions(-)
+
+diff --git a/devices/src/virtio/vhost_user_backend/handler.rs b/devices/src/virtio/vhost_user_backend/handler.rs
+index ec0f13e..90ae03d 100644
+--- a/devices/src/virtio/vhost_user_backend/handler.rs
++++ b/devices/src/virtio/vhost_user_backend/handler.rs
+@@ -75,6 +75,7 @@ use serde::Serialize;
+ use snapshot::AnySnapshot;
+ use sync::Mutex;
+ use thiserror::Error as ThisError;
++use virtio_sys::virtio_config::VIRTIO_F_RING_PACKED;
+ use vm_control::VmMemorySource;
+ use vm_memory::GuestAddress;
+ use vm_memory::GuestMemory;
+@@ -233,6 +234,23 @@ impl Vring {
+         self.doorbell = None;
+         self.enabled = false;
+     }
++
++    /// Luzarix: the next answer goes where the driver expects it. The base of a ring names only the
++    /// next message to take; a device that was stopped with messages in work has answered fewer
++    /// than it took. The place is in guest memory, as the vhost-user specification says.
++    fn read_next_used(&mut self, mem: &GuestMemory) -> anyhow::Result<()> {
++        if self.queue.acked_features() & (1 << VIRTIO_F_RING_PACKED) != 0 {
++            return Ok(());
++        }
++        let index = self
++            .queue
++            .used_ring()
++            .checked_add(2)
++            .context("the used ring is out of range")?;
++        self.queue
++            .set_next_used(mem.read_obj_from_addr_volatile(index)?);
++        Ok(())
++    }
+ }
+ 
+ /// Ops for running vhost-user over a stream (i.e. regular protocol).
+@@ -591,16 +609,20 @@ impl<T: VhostUserDevice> vmm_vhost::Backend for DeviceRequestHandler<T> {
+ 
+         let kick_evt = Event::from(SafeDescriptor::from(file));
+ 
+-        // Enable any virtqueue features that were negotiated (like VIRTIO_RING_F_EVENT_IDX).
+-        vring.queue.ack_features(self.acked_features);
+-        vring.queue.set_ready(true);
+-
+         let mem = self
+             .mem
+             .as_ref()
+             .cloned()
+             .ok_or(VhostError::InvalidOperation)?;
+ 
++        // Enable any virtqueue features that were negotiated (like VIRTIO_RING_F_EVENT_IDX).
++        vring.queue.ack_features(self.acked_features);
++        if let Err(e) = vring.read_next_used(&mem) {
++            error!("failed to read the used ring of vring {}: {:#}", index, e);
++            return Err(VhostError::InvalidParam("set_vring_kick: no used ring"));
++        }
++        vring.queue.set_ready(true);
++
+         let doorbell = vring.doorbell.clone().ok_or(VhostError::InvalidOperation)?;
+ 
+         let queue = match vring.queue.activate(&mem, kick_evt, doorbell) {
+@@ -1156,6 +1178,20 @@ mod tests {
+         queues
+     }
+ 
++    /// Luzarix: five messages were taken before the ring stopped, and two of them answered.
++    #[test]
++    fn answers_go_on_where_they_ended() {
++        let mem = GuestMemory::new(&[(GuestAddress(0), 0x4000)]).unwrap();
++        mem.write_obj_at_addr(2u16, GuestAddress(0x3002)).unwrap();
++        let mut vring = Vring::new(16, 0);
++        vring.queue.set_used_ring(GuestAddress(0x3000));
++        vring.queue.set_next_avail(Wrapping(5));
++        vring.queue.set_next_used(Wrapping(5));
++        vring.read_next_used(&mem).unwrap();
++        assert_eq!(vring.queue.next_used(), Wrapping(2));
++        assert_eq!(vring.queue.next_avail(), Wrapping(5));
++    }
++
+     #[test]
+     fn test_vhost_user_lifecycle() {
+         test_vhost_user_lifecycle_parameterized(false);
+-- 
+2.54.0.windows.1
+

@@ -1,0 +1,50 @@
+---
+source: bins/luzctl/src/render.rs
+expression: "out.join(\"\\n\\n---\\n\\n\")"
+---
+NAME     STATE    ADB   CREATOR  IMAGE                  ID
+Phone 1  running  7100  luzctl   android-17-x86_64-luz  6f1c2a7e-3b9d-4e15-9a0c-2d4b8e7f1a35
+
+---
+
+name     Phone 1
+id       6f1c2a7e-3b9d-4e15-9a0c-2d4b8e7f1a35
+state    running
+adb      127.0.0.1:7100
+creator  luzctl
+image    android-17-x86_64-luz
+screen   720x1280
+network  mobile
+root     on
+apps     -
+labels   team=qa
+boot     24.1 s
+
+---
+
+ID                     VERSION    ANDROID  ARCH    SOURCE   DEVICES  SIZE     PREPARED
+android-17-x86_64-luz  2026.12.6  17       x86_64  catalog  1        2440 MB  -
+
+---
+
+server      luzd/0.1.0
+runtime     luzvm
+hypervisor  ready
+devices     2 (1 running)
+clients     1
+data        D:/data
+images      D:/data/images
+
+---
+
+NAME  STATE  ADB  CREATOR  IMAGE  ID
+
+---
+
+KIND  PROCESS            COUNT  REASON
+anr   com.android.phone  41     failed to complete startup
+memory  539 MB of 1967 MB available
+
+---
+
+no trouble since the device started

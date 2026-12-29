@@ -1,0 +1,103 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+# The programs of a release: the Manager's installer, luzd + luzctl + luzvm as a zip, and SHA256SUMS.
+# A pushed tag v<version> makes a draft release with them; a run by hand only keeps them as workflow artifacts.
+# Nothing is published by itself: a maintainer adds the packs and images and publishes (docs/releasing.md).
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12"
+      - name: Versions agree with the tag
+        shell: bash
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: python apps/manager/scripts/build_installer.py --check-version "$TAG"
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: "22"
+      - name: Rust toolchain from vmm/rust-toolchain.toml
+        shell: bash
+        working-directory: vmm
+        # The Manager is outside vmm/, so the pinned version is also named for the later steps.
+        run: |
+          rustup toolchain install
+          channel=$(python -c "import tomllib; print(tomllib.load(open('rust-toolchain.toml', 'rb'))['toolchain']['channel'])")
+          echo "RUSTUP_TOOLCHAIN=$channel" >> "$GITHUB_ENV"
+      - name: The Manager's lock file is current
+        shell: bash
+        run: cargo metadata --locked --format-version 1 --manifest-path apps/manager/src-tauri/Cargo.toml > /dev/null
+      - name: Packages of the Manager
+        working-directory: apps/manager
+        run: npm ci
+      - name: Programs and installer
+        shell: pwsh
+        env:
+          LUZARIX_DEV_ROOT: ${{ runner.temp }}\luzarix-dev
+        run: >
+          python apps/manager/scripts/build_installer.py --strict
+          --target-dir "$env:RUNNER_TEMP\cargo-target-dist"
+          --assets "$env:RUNNER_TEMP\assets"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-assets
+          path: ${{ runner.temp }}/assets/
+          if-no-files-found: error
+
+  draft:
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with:
+          name: release-assets
+          path: assets
+      - name: Draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if state=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
+            # A run again replaces the programs of the draft; a published release is never changed.
+            [ "$state" = "true" ] || { echo "release $TAG is already published"; exit 1; }
+            gh release upload "$TAG" assets/* --clobber
+          else
+            printf '%s\n' \
+              "**In development (\`dev\`): a preview build, version \`0.x\`.** Interfaces and file formats can change." \
+              "" \
+              "Windows 10 or 11 x86_64 with the Windows Hypervisor Platform. The installer is not code-signed yet." \
+              "Tried on one computer so far. Changes, and what has not been checked yet:" \
+              "[CHANGELOG.md](https://github.com/$GH_REPO/blob/$TAG/CHANGELOG.md)." > notes.md
+            # Not marked as a pre-release: luzd reads releases/latest/, which GitHub never points to one. The title,
+            # the notes and the catalog's channel say that it is in development.
+            gh release create "$TAG" assets/* --draft --verify-tag \
+              --title "Luzarix Emulator ${TAG#v} (dev)" --notes-file notes.md
+          fi

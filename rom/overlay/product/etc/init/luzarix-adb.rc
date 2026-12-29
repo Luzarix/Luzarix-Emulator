@@ -1,0 +1,29 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+# ADB of a device (ADR 0051): a way in for the computer's user, and for nobody else.
+#
+# - The build this image is made from also opens TCP port 5555 in the device, where every app could connect and be the
+#   shell user, or root. With an address of its own adbd listens on the virtual socket only, which apps may not use.
+#   `ro.adb.secure` (build.prop) makes it ask for a key: the runtime gives the device that of the computer's user.
+# - "USB debugging" is off, as on a phone that nobody develops on: there is no USB. Android takes the setting from
+#   `persist.sys.usb.config`, for which init puts `adb` on such a build.
+# - The emulator's own ADB is a service of its own, with the program and the rights of Android's `adbd`. Android stops
+#   and starts `adbd` whenever it sets up USB, twice at the end of every boot, and each time every connection ends.
+
+service luzarix-adbd /apex/com.android.adbd/bin/adbd --root_seclabel=u:r:su:s0
+    class core
+    socket adbd seqpacket 660 system system
+    disabled
+    seclabel u:r:adbd:s0
+    user root
+    restart_period 0
+
+on early-init
+    setprop service.adb.listen_addrs vsock:5555
+
+# After the properties kept on the disk are read, before `boot` hands this one to the USB service.
+on early-boot
+    setprop persist.sys.usb.config none
+
+on boot
+    start luzarix-adbd

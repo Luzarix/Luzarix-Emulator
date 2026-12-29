@@ -1,0 +1,77 @@
+# The numbers of the target's resources this overlay names; written by ../target_names.py, not by hand.
+# package com.android.launcher3
+# file system_ext/priv-app/Launcher3QuickStep/Launcher3QuickStep.apk
+# resources.arsc 590aca4caeab7f2e18d8643f1e8d8821768534c238b5c8d9f231d7e54d52716e
+0x7f040037 attr/allAppsBorderSpace float
+0x7f040038 attr/allAppsBorderSpaceHorizontal float
+0x7f040039 attr/allAppsBorderSpaceLandscape float
+0x7f040042 attr/allAppsBorderSpaceVertical float
+0x7f040043 attr/allAppsCellHeight float
+0x7f040044 attr/allAppsCellHeightLandscape float
+0x7f040047 attr/allAppsCellSpecsId reference
+0x7f040049 attr/allAppsCellWidth float
+0x7f04004a attr/allAppsCellWidthLandscape float
+0x7f04004e attr/allAppsIconSize float
+0x7f040052 attr/allAppsIconTextSize float
+0x7f040059 attr/allAppsSpecsId reference
+0x7f0400c4 attr/borderSpace float
+0x7f0400c5 attr/borderSpaceHorizontal float
+0x7f0400c7 attr/borderSpaceLandscapeHorizontal float
+0x7f0400c8 attr/borderSpaceLandscapeVertical float
+0x7f0400cf attr/borderSpaceVertical float
+0x7f0400f9 attr/canBeDefault boolean
+0x7f04020d attr/dbFile string
+0x7f04020f attr/defaultLayoutId reference
+0x7f04021b attr/deviceCategory desktop(0x7f090134)=0x00000008 multi_display(0x7f09024c)=0x00000004 phone(0x7f090298)=0x00000001 tablet(0x7f09034f)=0x00000002
+0x7f04021c attr/devicePaddingId reference
+0x7f04030e attr/folderSpecsId reference
+0x7f040310 attr/folderStyle reference
+0x7f04032c attr/gridSizeSpecsId reference
+0x7f04035d attr/horizontalMargin float
+0x7f04035e attr/horizontalMarginLandscape float
+0x7f040364 attr/hotseatBarBottomSpace float
+0x7f040365 attr/hotseatBarBottomSpaceLandscape float
+0x7f04036c attr/hotseatSpecsId reference
+0x7f040375 attr/iconImageSize float
+0x7f04037a attr/iconSizeLandscape float
+0x7f040380 attr/iconTextSize float
+0x7f04039d attr/inlineNavButtonsEndSpacing reference
+0x7f04039e attr/inlineQsb landscape(0x7f0901e8)=0x00000002 portrait(0x7f09029f)=0x00000001 twoPanelLandscape(0x7f0903bf)=0x00000008 twoPanelPortrait(0x7f0903c0)=0x00000004
+0x7f0403a6 attr/isFixedLandscape boolean
+0x7f0403af attr/isScalable boolean
+0x7f0404c2 attr/minCellHeight float
+0x7f0404c3 attr/minCellHeightLandscape float
+0x7f0404c6 attr/minCellWidth float
+0x7f0404c7 attr/minCellWidthLandscape float
+0x7f0404ce attr/minHeightDps float
+0x7f0404d3 attr/minWidthDps float
+0x7f04050f attr/name string
+0x7f04051d attr/numAllAppsColumns integer
+0x7f04051f attr/numColumns integer
+0x7f040520 attr/numExtendedAllAppsColumns integer
+0x7f040521 attr/numExtendedHotseatIcons integer
+0x7f040522 attr/numFolderColumns integer
+0x7f040526 attr/numFolderRows integer
+0x7f040527 attr/numFolderRowsLandscape integer
+0x7f04052c attr/numHotseatIcons integer
+0x7f04052d attr/numRows integer
+0x7f04052e attr/numSearchContainerColumns integer
+0x7f040780 attr/workspaceCellSpecsId reference
+0x7f040784 attr/workspaceSpecsId reference
+0x7f070741 dimen/taskbar_button_margin_6_5
+0x7f070743 dimen/taskbar_button_margin_split
+0x7f12016f style/FolderStyleDefault
+0x7f140002 xml/default_workspace_3x3
+0x7f140003 xml/default_workspace_4x4
+0x7f140004 xml/default_workspace_5x5
+0x7f140006 xml/default_workspace_6x5
+0x7f140008 xml/default_workspace_8x3
+0x7f140013 xml/paddings_3_row
+0x7f140015 xml/paddings_6x5
+0x7f140019 xml/spec_all_apps_cell_match_workspace
+0x7f14001a xml/spec_col_count_3_row
+0x7f14001b xml/spec_handheld_all_apps_3_row
+0x7f14001c xml/spec_handheld_folder_3_row
+0x7f14001d xml/spec_handheld_hotseat_3_row
+0x7f14001e xml/spec_handheld_workspace_3_row
+0x7f14001f xml/spec_handheld_workspace_cell_3_row

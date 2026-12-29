@@ -1,0 +1,94 @@
+diff --git a/host/vulkan/compositor_vk.h b/host/vulkan/compositor_vk.h
+--- a/host/vulkan/compositor_vk.h
++++ b/host/vulkan/compositor_vk.h
+@@ -88,7 +88,8 @@
+ // descriptors in setComposition, we should tune this number.
+ static constexpr const uint32_t kMaxLayersPerFrame = 48;
+ static constexpr const uint32_t kMaxImmediateDrawsPerFrame = 16;
+-static const uint64_t kVkWaitForFencesTimeoutNsecs = 5ULL * 1000ULL * 1000ULL * 1000ULL;
++// Luzarix: 60 s, as kLuzMaxWaitNs in vk_common_operations.cpp.
++static const uint64_t kVkWaitForFencesTimeoutNsecs = 60ULL * 1000ULL * 1000ULL * 1000ULL;
+ 
+ // Base used to grant visibility to members to the vk_util::* helper classes.
+ struct CompositorVkBase : public vk_util::MultiCrtp<CompositorVkBase,         //
+diff --git a/host/vulkan/vk_android_native_buffer_operations.cpp b/host/vulkan/vk_android_native_buffer_operations.cpp
+--- a/host/vulkan/vk_android_native_buffer_operations.cpp
++++ b/host/vulkan/vk_android_native_buffer_operations.cpp
+@@ -734,7 +734,8 @@
+     return VK_SUCCESS;
+ }
+ 
+-static constexpr uint64_t kTimeoutNs = 3ULL * 1000000000ULL;
++// Luzarix: a software driver on a busy computer needs seconds for a frame; a fence given back unsignaled is still in use.
++static constexpr uint64_t kTimeoutNs = 60ULL * 1000000000ULL;
+ 
+ VkResult AndroidNativeBufferInfo::on_vkQueueSignalReleaseImageANDROID(
+     VkEmulation* emu, VulkanDispatch* vk, uint32_t queueFamilyIndex, VkQueue queue,
+diff --git a/host/vulkan/vk_common_operations.cpp b/host/vulkan/vk_common_operations.cpp
+--- a/host/vulkan/vk_common_operations.cpp
++++ b/host/vulkan/vk_common_operations.cpp
+@@ -81,6 +81,10 @@
+ using gfxstream::base::UdmabufCreator;
+ using gfxstream::host::GfxstreamFormat;
+ using gfxstream::host::RepresentativeColorBufferMemoryTypeInfo;
++
++// Luzarix: how long a frame may take before the renderer gives up, which ends the whole machine. A software driver on a
++// weak or busy computer needs seconds for one; a lost device answers at once.
++constexpr uint64_t kLuzMaxWaitNs = 60ULL * 1000ULL * 1000ULL * 1000ULL;
+ 
+ constexpr size_t kPageBits = 12;
+ constexpr size_t kPageSize = 1u << kPageBits;
+@@ -4020,7 +4024,7 @@
+         VK_CHECK(vk->vkQueueSubmit(mQueue, 1, &submitInfo, mCommandBufferFence));
+     }
+ 
+-    static constexpr uint64_t ANB_MAX_WAIT_NS = 5ULL * 1000ULL * 1000ULL * 1000ULL;
++    static constexpr uint64_t ANB_MAX_WAIT_NS = kLuzMaxWaitNs;
+     VkResult waitRes =
+         vk->vkWaitForFences(mDevice, 1, &mCommandBufferFence, VK_TRUE, ANB_MAX_WAIT_NS);
+     if (waitRes == VK_TIMEOUT) {
+@@ -4626,7 +4630,7 @@
+         return false;
+     }
+ 
+-    static constexpr uint64_t ANB_MAX_WAIT_NS = 5ULL * 1000ULL * 1000ULL * 1000ULL;
++    static constexpr uint64_t ANB_MAX_WAIT_NS = kLuzMaxWaitNs;
+     VkResult waitRes =
+         mDvk->vkWaitForFences(mDevice, 1, &mCommandBufferFence, VK_TRUE, ANB_MAX_WAIT_NS);
+     if (waitRes == VK_TIMEOUT) {
+@@ -4960,7 +4964,7 @@
+         VK_CHECK(vk->vkQueueSubmit(mQueue, 1, &submitInfo, mCommandBufferFence));
+     }
+ 
+-    static constexpr uint64_t ANB_MAX_WAIT_NS = 5ULL * 1000ULL * 1000ULL * 1000ULL;
++    static constexpr uint64_t ANB_MAX_WAIT_NS = kLuzMaxWaitNs;
+     VK_CHECK(vk->vkWaitForFences(mDevice, 1, &mCommandBufferFence, VK_TRUE, ANB_MAX_WAIT_NS));
+ 
+     VK_CHECK(vk->vkResetFences(mDevice, 1, &mCommandBufferFence));
+@@ -5759,7 +5763,7 @@
+         VK_CHECK(vk->vkQueueSubmit(mQueue, 1, &submitInfo, mCommandBufferFence));
+     }
+ 
+-    static constexpr uint64_t ANB_MAX_WAIT_NS = 5ULL * 1000ULL * 1000ULL * 1000ULL;
++    static constexpr uint64_t ANB_MAX_WAIT_NS = kLuzMaxWaitNs;
+ 
+     VK_CHECK(vk->vkWaitForFences(mDevice, 1, &mCommandBufferFence, VK_TRUE, ANB_MAX_WAIT_NS));
+ 
+@@ -5886,7 +5890,7 @@
+         VK_CHECK(vk->vkQueueSubmit(mQueue, 1, &submitInfo, mCommandBufferFence));
+     }
+ 
+-    static constexpr uint64_t ANB_MAX_WAIT_NS = 5ULL * 1000ULL * 1000ULL * 1000ULL;
++    static constexpr uint64_t ANB_MAX_WAIT_NS = kLuzMaxWaitNs;
+     VK_CHECK(vk->vkWaitForFences(mDevice, 1, &mCommandBufferFence, VK_TRUE, ANB_MAX_WAIT_NS));
+ 
+     VK_CHECK(vk->vkResetFences(mDevice, 1, &mCommandBufferFence));
+@@ -6184,7 +6188,7 @@
+         VK_CHECK(vk->vkQueueSubmit(mQueue, 1, &submitInfo, fence));
+     }
+ 
+-    static constexpr uint64_t ANB_MAX_WAIT_NS = 5ULL * 1000ULL * 1000ULL * 1000ULL;
++    static constexpr uint64_t ANB_MAX_WAIT_NS = kLuzMaxWaitNs;
+     VK_CHECK(vk->vkWaitForFences(mDevice, 1, &fence, VK_TRUE, ANB_MAX_WAIT_NS));
+ }
+ 

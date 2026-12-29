@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright 2026 The Luzarix Authors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- The apps of the set (rom/packages/luzarix-look/apps.json) answer calls, messages, links and photos from the first start. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.luzarix.overlay.defaultapps">
+    <application android:hasCode="false" />
+    <overlay
+        android:targetPackage="android"
+        android:isStatic="true"
+        android:priority="15" />
+</manifest>

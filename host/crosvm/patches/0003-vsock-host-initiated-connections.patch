@@ -1,0 +1,242 @@
+diff --git a/devices/device_virtio_vsock/src/sys/windows/vsock.rs b/devices/device_virtio_vsock/src/sys/windows/vsock.rs
+index f0e76d7..2ae6f7c 100644
+--- a/devices/device_virtio_vsock/src/sys/windows/vsock.rs
++++ b/devices/device_virtio_vsock/src/sys/windows/vsock.rs
+@@ -129,6 +129,12 @@ const MIN_FREE_BUFFER_PCT: f64 = 0.1;
+ // Number of packets to buffer in the tx processing channels.
+ const CHANNEL_SIZE: usize = 256;
+ 
++/// Luzarix: host ports of host-initiated connections start here (guest-initiated ones use the
++/// guest's destination port).
++const HOST_INITIATED_PORT_BASE: u32 = 0x4000_0000;
++/// Luzarix: CID of the host in vsock headers.
++const VMADDR_CID_HOST: u64 = 2;
++
+ type VsockConnectionMap = RwLock<HashMap<PortPair, VsockConnection>>;
+ 
+ /// Virtio device for exposing entropy to the guest OS through virtio.
+@@ -415,6 +421,9 @@ struct Worker {
+     device_event_queue_tx: mpsc::Sender<virtio_vsock_event>,
+     device_event_queue_rx: Option<mpsc::Receiver<virtio_vsock_event>>,
+     send_protocol_reset: bool,
++    // Luzarix: host-initiated connections waiting for the guest's OP_RESPONSE.
++    pending_host_connections: std::sync::Mutex<HashMap<PortPair, PipeConnection>>,
++    next_host_port: std::sync::atomic::AtomicU32,
+ }
+ 
+ impl Worker {
+@@ -441,7 +450,87 @@ impl Worker {
+             device_event_queue_tx,
+             device_event_queue_rx: Some(device_event_queue_rx),
+             send_protocol_reset,
++            pending_host_connections: Default::default(),
++            next_host_port: std::sync::atomic::AtomicU32::new(HOST_INITIATED_PORT_BASE),
++        }
++    }
++
++    /// Luzarix: sends OP_REQUEST to the guest for every host client accepted by the listeners.
++    async fn process_host_connects(
++        &self,
++        send_queue: &Arc<RwLock<Queue>>,
++        mut rx_queue_evt: EventAsync,
++        mut connects: mpsc::UnboundedReceiver<(u32, PipeConnection)>,
++    ) {
++        while let Some((guest_port, pipe)) = connects.next().await {
++            let host_port = self
++                .next_host_port
++                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++            let port = PortPair { host: host_port, guest: guest_port };
++            let buf_alloc = Self::calculate_buf_alloc_from_pipe(&pipe, port);
++            self.pending_host_connections
++                .lock()
++                .expect("pending host connections lock")
++                .insert(port, pipe);
++            let request = virtio_vsock_hdr {
++                src_cid: Le64::from(VMADDR_CID_HOST),
++                dst_cid: Le64::from(self.guest_cid),
++                src_port: Le32::from(host_port),
++                dst_port: Le32::from(guest_port),
++                len: 0.into(),
++                type_: TYPE_STREAM_SOCKET.into(),
++                op: vsock_op::VIRTIO_VSOCK_OP_REQUEST.into(),
++                buf_alloc: Le32::from(buf_alloc as u32),
++                fwd_cnt: 0.into(),
++                ..Default::default()
++            };
++            if let Err(e) = self
++                .write_bytes_to_queue(&mut *send_queue.lock().await, &mut rx_queue_evt, request.as_bytes())
++                .await
++            {
++                error!("vsock: port {}: failed to send the connection request: {}", port, e);
++            }
++            info!("vsock: port {}: sent host-initiated connection request", port);
++        }
++        std::future::pending::<()>().await;
++    }
++
++    /// Luzarix: the guest accepted a host-initiated connection; start reading the host pipe.
++    async fn establish_host_connection(
++        &self,
++        port: PortPair,
++        mut pipe: PipeConnection,
++        header: &virtio_vsock_hdr,
++    ) -> bool {
++        let mut overlapped_wrapper =
++            Box::new(OverlappedWrapper::new(/* include_event= */ true).unwrap());
++        let mut buffer = Box::new([0u8; TEMP_READ_BUF_SIZE_BYTES]);
++        // SAFETY: as for guest-initiated connections: the buffer and the overlapped struct live on
++        // the heap and move into the connection, so they outlive the overlapped read.
++        if let Err(e) = unsafe { pipe.read_overlapped(&mut buffer[..], &mut overlapped_wrapper) } {
++            error!("vsock: port {}: failed to read from the host pipe: {}", port, e);
++            return false;
+         }
++        let buf_alloc = Self::calculate_buf_alloc_from_pipe(&pipe, port);
++        let connection = VsockConnection {
++            guest_port: header.src_port,
++            pipe,
++            overlapped: overlapped_wrapper,
++            peer_buf_alloc: header.buf_alloc.to_native() as usize,
++            peer_recv_cnt: header.fwd_cnt.to_native() as usize,
++            buf_alloc,
++            buffer,
++            recv_cnt: 0_usize,
++            prev_recv_cnt: 0_usize,
++            tx_cnt: 0_usize,
++            is_buffer_full: false,
++        };
++        self.connections.lock().await.insert(port, connection);
++        self.connection_event.signal().unwrap_or_else(|_| {
++            panic!("Failed to signal new connection event for vsock port {port}.")
++        });
++        info!("vsock: port {}: host-initiated connection established", port);
++        true
+     }
+ 
+     async fn process_rx_queue(
+@@ -1107,10 +1196,35 @@ impl Worker {
+                 );
+             }
+             vsock_op::VIRTIO_VSOCK_OP_RESPONSE => {
+-                // TODO(b/237811512): Implement this for host-initiated connections
++                // Luzarix: answer to a host-initiated connection request.
++                let pending = self
++                    .pending_host_connections
++                    .lock()
++                    .expect("pending host connections lock")
++                    .remove(&port);
++                match pending {
++                    Some(pipe) => {
++                        if !self.establish_host_connection(port, pipe, &header).await {
++                            is_open = false;
++                        }
++                    }
++                    None => warn!("vsock: port {}: response without a pending request", port),
++                }
+             }
+             vsock_op::VIRTIO_VSOCK_OP_RST => {
+-                // TODO(b/237811512): Implement this for host-initiated connections
++                // Luzarix: refused host-initiated request, or reset of an open connection.
++                let refused = self
++                    .pending_host_connections
++                    .lock()
++                    .expect("pending host connections lock")
++                    .remove(&port)
++                    .is_some();
++                if refused {
++                    info!("vsock: port {}: guest refused the host-initiated connection", port);
++                } else if self.connections.lock().await.remove(&port).is_some() {
++                    info!("vsock: port {}: connection reset by the guest", port);
++                }
++                is_open = false;
+             }
+             vsock_op::VIRTIO_VSOCK_OP_SHUTDOWN => {
+                 // While the header provides flags to specify tx/rx-specific shutdown,
+@@ -1414,6 +1528,10 @@ impl Worker {
+         // actually providing mandatory locking, at least not at the moment. If we later use a
+         // multi-threaded executor, then this lock will be important.
+         let rx_queue_arc = Arc::new(RwLock::new(rx_queue));
++        // Luzarix: rx queue event for host-initiated connection requests.
++        let host_connect_queue_evt = rx_queue_evt
++            .try_clone()
++            .map_err(VsockError::CloneDescriptor)?;
+ 
+         // Run executor / create futures in a scope, preventing extra reference to `rx_queue_arc`.
+         let res = {
+@@ -1478,6 +1596,18 @@ impl Worker {
+             let event_handler = event_handler.fuse();
+             pin_mut!(event_handler);
+ 
++            // Luzarix: host-initiated connections to the forwarded guest ports.
++            let (host_connect_tx, host_connect_rx) = mpsc::unbounded();
++            if let Some(guid) = self.host_guid.as_ref() {
++                spawn_host_listeners(guid, host_connect_tx);
++            }
++            let host_connect_evt = EventAsync::new(host_connect_queue_evt, &ex)
++            .expect("Failed to set up the rx queue event");
++            let host_connect_handler = self
++                .process_host_connects(&rx_queue_arc, host_connect_evt, host_connect_rx)
++                .fuse();
++            pin_mut!(host_connect_handler);
++
+             let kill_evt = EventAsync::new(kill_evt, &ex).expect("Failed to set up the kill event");
+             let kill_handler = kill_evt.next_val();
+             pin_mut!(kill_handler);
+@@ -1500,6 +1630,7 @@ impl Worker {
+                     _ = tx_handler => return Err(anyhow!("tx_handler stop unexpectedly.")),
+                     _ = packet_handler => return Err(anyhow!("packet_handler stop unexpectedly.")),
+                     _ = event_handler => return Err(anyhow!("event_handler stop unexpectedly.")),
++                    _ = host_connect_handler => return Err(anyhow!("host_connect_handler stopped.")),
+                 }
+                 // kill_evt has fired
+ 
+@@ -1610,3 +1741,50 @@ async fn wait_event_and_return_port_pair(evt: EventAsync, pair: PortPair) -> Por
+     let _ = evt.get_io_source_ref().wait_for_handle().await;
+     pair
+ }
++
++
++/// Luzarix: guest ports the host may connect to, from `LUZ_VSOCK_FORWARD_PORTS` (for example
++/// `5555,9900`).
++fn forwarded_guest_ports() -> Vec<u32> {
++    std::env::var("LUZ_VSOCK_FORWARD_PORTS")
++        .map(|value| value.split(',').filter_map(|p| p.trim().parse().ok()).collect())
++        .unwrap_or_default()
++}
++
++/// Luzarix: one thread per forwarded guest port accepts host clients on
++/// `\\.\pipe\<guid>\vsock-connect-<port>` (one connection at a time per port) and hands them to
++/// the device worker.
++fn spawn_host_listeners(guid: &str, sender: mpsc::UnboundedSender<(u32, PipeConnection)>) {
++    for port in forwarded_guest_ports() {
++        let name = format!(r"\\.\pipe\{guid}\vsock-connect-{port}");
++        let sender = sender.clone();
++        let never = Event::new().expect("listener exit event");
++        std::thread::Builder::new()
++            .name(format!("vsock_listen_{port}"))
++            .spawn(move || loop {
++                let mut pipe = match named_pipes::create_server_pipe(
++                    &name,
++                    &FramingMode::Byte,
++                    &BlockingMode::Wait,
++                    0,
++                    named_pipes::DEFAULT_BUFFER_SIZE,
++                    true,
++                ) {
++                    Ok(pipe) => pipe,
++                    Err(_) => {
++                        // The previous connection still holds the pipe name.
++                        std::thread::sleep(std::time::Duration::from_millis(300));
++                        continue;
++                    }
++                };
++                if pipe.wait_for_client_connection_overlapped_blocking(&never).is_err() {
++                    continue;
++                }
++                info!("vsock: host client connected for guest port {}", port);
++                if sender.unbounded_send((port, pipe)).is_err() {
++                    return;
++                }
++            })
++            .expect("failed to start a vsock listener thread");
++    }
++}

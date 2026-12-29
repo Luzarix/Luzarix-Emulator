@@ -1,0 +1,483 @@
+From 9f20b9b168f11eefa2e8ec25271f489ddc0cc901 Mon Sep 17 00:00:00 2001
+From: The Luzarix Authors <noreply@luzarix.invalid>
+Date: Thu, 24 Dec 2026 07:42:50 +0200
+Subject: [PATCH] Luzarix 0020: the 2D display survives a stop of its queue and
+ comes back from a snapshot (Windows)
+
+The GPU process dropped what the guest had made of the display when its queue stopped, could not start the queue again,
+and wrote nothing into a snapshot. A renderer of the host (gfxstream) is refused with the reason.
+Pictures that lie in guest memory (blobs) are made again after a restore: rutabaga brings them back without a size, and
+every flush of them failed.
+---
+ devices/src/virtio/gpu/mod.rs                 |  31 ++-
+ devices/src/virtio/gpu/virtio_gpu.rs          | 192 +++++++++++++++++-
+ devices/src/virtio/vhost_user_backend/gpu.rs  |  65 +++++-
+ .../vhost_user_backend/gpu/sys/linux.rs       |   1 +
+ .../vhost_user_backend/gpu/sys/windows.rs     |   1 +
+ 5 files changed, 270 insertions(+), 20 deletions(-)
+
+diff --git a/devices/src/virtio/gpu/mod.rs b/devices/src/virtio/gpu/mod.rs
+index 8baca7c..fb95b98 100644
+--- a/devices/src/virtio/gpu/mod.rs
++++ b/devices/src/virtio/gpu/mod.rs
+@@ -392,6 +392,27 @@ impl Frontend {
+         }
+     }
+ 
++    /// Luzarix: what the guest has made of a display without a renderer of the host. The control
++    /// queue is stopped.
++    pub fn snapshot(&self) -> anyhow::Result<FrontendSnapshot> {
++        Ok(WorkerSnapshot {
++            fence_state_snapshot: self.fence_state.lock().snapshot(),
++            virtio_gpu_snapshot: self.virtio_gpu.snapshot()?,
++        })
++    }
++
++    /// Luzarix: takes a snapshot over before the control queue starts, and shows its picture.
++    pub fn restore(&mut self, snapshot: FrontendSnapshot, mem: &GuestMemory) -> anyhow::Result<()> {
++        self.fence_state
++            .lock()
++            .restore(snapshot.fence_state_snapshot);
++        self.virtio_gpu.restore(snapshot.virtio_gpu_snapshot)?;
++        self.virtio_gpu.resume(mem)?;
++        self.virtio_gpu.restore_guest_blobs(mem)?;
++        self.virtio_gpu.redraw();
++        Ok(())
++    }
++
+     /// Returns the internal connection to the compositor and its associated state.
+     pub fn display(&mut self) -> &Rc<RefCell<GpuDisplay>> {
+         self.virtio_gpu.display()
+@@ -888,11 +909,14 @@ impl<'a> EventManager<'a> {
+ }
+ 
+ #[derive(Serialize, Deserialize)]
+-struct WorkerSnapshot {
++pub struct WorkerSnapshot {
+     fence_state_snapshot: FenceStateSnapshot,
+     virtio_gpu_snapshot: VirtioGpuSnapshot,
+ }
+ 
++/// State of a [Frontend] (Luzarix).
++pub type FrontendSnapshot = WorkerSnapshot;
++
+ struct WorkerActivateRequest {
+     resources: GpuActivationResources,
+ }
+@@ -1622,6 +1646,11 @@ impl Gpu {
+         Some(Frontend::new(virtio_gpu, fence_state))
+     }
+ 
++    /// Luzarix: true when no renderer of the host draws for the guest.
++    pub fn is_2d(&self) -> bool {
++        self.rutabaga_component == RutabagaComponentType::Rutabaga2D
++    }
++
+     // This is not invoked when running with vhost-user GPU.
+     fn start_worker_thread(&mut self) {
+         let suspend_evt = Event::new().unwrap();
+diff --git a/devices/src/virtio/gpu/virtio_gpu.rs b/devices/src/virtio/gpu/virtio_gpu.rs
+index ae3372a..3824a96 100644
+--- a/devices/src/virtio/gpu/virtio_gpu.rs
++++ b/devices/src/virtio/gpu/virtio_gpu.rs
+@@ -14,6 +14,7 @@ use std::sync::atomic::AtomicU64;
+ use std::sync::atomic::Ordering;
+ use std::sync::Arc;
+ 
++use anyhow::anyhow;
+ use anyhow::Context;
+ use base::error;
+ use base::FromRawDescriptor;
+@@ -69,6 +70,7 @@ use super::protocol::GpuResponsePlaneInfo;
+ use super::protocol::VirtioGpuResult;
+ use super::protocol::VIRTIO_GPU_BLOB_FLAG_CREATE_GUEST_HANDLE;
+ use super::protocol::VIRTIO_GPU_BLOB_FLAG_USE_MAPPABLE;
++use super::protocol::VIRTIO_GPU_BLOB_MEM_GUEST;
+ use super::protocol::VIRTIO_GPU_BLOB_MEM_HOST3D;
+ use super::VirtioScanoutBlobData;
+ use crate::virtio::gpu::edid::DisplayInfo;
+@@ -96,6 +98,18 @@ fn to_safe_descriptor(r: RutabagaDescriptor) -> SafeDescriptor {
+     unsafe { SafeDescriptor::from_raw_descriptor(r.into_raw_descriptor()) }
+ }
+ 
++/// How a picture lies in a blob, in the words of rutabaga.
++fn scanout_info(data: &VirtioScanoutBlobData) -> Resource3DInfo {
++    Resource3DInfo {
++        width: data.width,
++        height: data.height,
++        drm_fourcc: data.drm_format,
++        strides: data.strides,
++        offsets: data.offsets,
++        modifier: 0,
++    }
++}
++
+ struct VirtioGpuResource {
+     resource_id: u32,
+     width: u32,
+@@ -1239,7 +1253,7 @@ impl VirtioGpu {
+ 
+         let guest_cpu_mappable =
+             (resource_create_blob.blob_flags & VIRTIO_GPU_BLOB_FLAG_USE_MAPPABLE) != 0;
+-        let resource = VirtioGpuResource::new(
++        let mut resource = VirtioGpuResource::new(
+             resource_id,
+             0,
+             0,
+@@ -1247,6 +1261,11 @@ impl VirtioGpu {
+             guest_cpu_mappable,
+         );
+ 
++        // Luzarix: a snapshot needs to know where the picture is, see `restore_guest_blobs`.
++        if resource_create_blob.blob_mem == VIRTIO_GPU_BLOB_MEM_GUEST {
++            resource.backing_iovecs = Some(vecs);
++        }
++
+         // Rely on rutabaga to check for duplicate resource ids.
+         self.resources.insert(resource_id, resource);
+         Ok(self.result_from_query(resource_id))
+@@ -1536,14 +1555,7 @@ impl VirtioGpu {
+             }
+         }
+ 
+-        let info = scanout_data.map(|scanout_data| Resource3DInfo {
+-            width: scanout_data.width,
+-            height: scanout_data.height,
+-            drm_fourcc: scanout_data.drm_format,
+-            strides: scanout_data.strides,
+-            offsets: scanout_data.offsets,
+-            modifier: 0,
+-        });
++        let info = scanout_data.as_ref().map(scanout_info);
+ 
+         let _ = self.rutabaga.set_scanout(scanout_id, resource_id, info);
+ 
+@@ -1684,6 +1696,77 @@ impl VirtioGpu {
+ 
+         self.rutabaga.resume().context("failed to resume rutabaga")
+     }
++
++    /// Luzarix: pictures that are guest memory and nothing else (blobs), after `resume`. Rutabaga
++    /// brings them back as pictures of its own without a size, and then every flush of them fails.
++    pub fn restore_guest_blobs(&mut self, mem: &GuestMemory) -> anyhow::Result<()> {
++        for (&id, resource) in &self.resources {
++            let is_blob = resource.width == 0 && resource.height == 0;
++            let Some(backing) = resource.backing_iovecs.as_ref().filter(|_| is_blob) else {
++                continue;
++            };
++            let iovecs = sglist_to_rutabaga_iovecs(backing, mem)
++                .map_err(|_| anyhow!("resource {id} is not in guest memory"))?;
++            let blob_flags = if resource.guest_cpu_mappable {
++                VIRTIO_GPU_BLOB_FLAG_USE_MAPPABLE
++            } else {
++                0
++            };
++            self.rutabaga
++                .unref_resource(id)
++                .context("failed to replace a restored blob")?;
++            self.rutabaga
++                .resource_create_blob(
++                    0,
++                    id,
++                    ResourceCreateBlob {
++                        blob_mem: VIRTIO_GPU_BLOB_MEM_GUEST,
++                        blob_flags,
++                        blob_id: 0,
++                        size: resource.size,
++                    },
++                    Some(iovecs),
++                    None,
++                )
++                .context("failed to restore a blob")?;
++        }
++        for (&scanout_id, scanout) in &self.scanouts {
++            let shown = scanout
++                .resource_id
++                .and_then(|id| self.resources.get(&id.get()));
++            if let Some((id, data)) = shown.and_then(|r| Some((r.resource_id, r.scanout_data?))) {
++                self.rutabaga
++                    .set_scanout(scanout_id, id, Some(scanout_info(&data)))
++                    .context("failed to restore the picture of a display")?;
++            }
++        }
++        Ok(())
++    }
++
++    /// Luzarix: shows what the guest showed before a snapshot. The pictures themselves are in guest
++    /// memory; the guest would send them only with its next change.
++    pub fn redraw(&mut self) {
++        let shown: Vec<(u32, u32, u32)> = self
++            .scanouts
++            .values()
++            .filter_map(|scanout| {
++                let id = scanout.resource_id?.get();
++                let resource = self.resources.get(&id)?;
++                Some((id, resource.width, resource.height))
++            })
++            .collect();
++        for (id, width, height) in shown {
++            if width != 0 && height != 0 {
++                let whole = Transfer3D::new_2d(0, 0, width, height, 0);
++                if let Err(e) = self.transfer_write(0, id, whole) {
++                    base::warn!("picture of the restored display was not read: {:?}", e);
++                }
++            }
++            if let Err(e) = self.flush_resource(id) {
++                base::warn!("restored display was not drawn: {:?}", e);
++            }
++        }
++    }
+ }
+ 
+ #[cfg(all(test, unix))]
+@@ -2188,3 +2271,94 @@ mod tests {
+         virtio_gpu.update_cursor(0, 1, 0, 0).unwrap();
+     }
+ }
++
++#[cfg(test)]
++mod saved_blob_tests {
++    use rutabaga_gfx::RutabagaBuilder;
++    use rutabaga_gfx::RutabagaComponentType;
++    use rutabaga_gfx::RutabagaFenceHandler;
++
++    use super::*;
++
++    const WIDTH: u32 = 64;
++    const HEIGHT: u32 = 32;
++    const STRIDE: u32 = WIDTH * 4;
++    const PICTURE: GuestAddress = GuestAddress(0x10000);
++    const ID: u32 = 7;
++
++    fn device_without_renderer() -> VirtioGpu {
++        let rutabaga = RutabagaBuilder::new(0, RutabagaFenceHandler::new(|_| {}))
++            .set_default_component(RutabagaComponentType::Rutabaga2D)
++            .build()
++            .unwrap();
++        let display = DisplayMode::Windowed(WIDTH, HEIGHT);
++        VirtioGpu::new(
++            GpuDisplay::open_stub().unwrap(),
++            vec![GpuDisplayParameters::default_with_mode(display)],
++            Arc::new(DisplayEvent::default()),
++            rutabaga,
++            Arc::new(Mutex::new(None)),
++            /* external_blob= */ false,
++            /* fixed_blob_mapping= */ false,
++            /* udmabuf= */ false,
++            /* snapshot_scratch_directory= */ None,
++        )
++        .unwrap()
++    }
++
++    fn picture(gpu: &mut VirtioGpu) -> Vec<u8> {
++        let mut shown = vec![0; (STRIDE * HEIGHT) as usize];
++        let mut whole = Transfer3D::new_2d(0, 0, WIDTH, HEIGHT, 0);
++        whole.stride = STRIDE;
++        gpu.rutabaga
++            .transfer_read(0, ID, whole, Some(IoSliceMut::new(&mut shown)))
++            .unwrap();
++        shown
++    }
++
++    #[test]
++    fn picture_in_guest_memory_is_shown_after_restore() {
++        let mem = GuestMemory::new(&[(GuestAddress(0), 0x100000)]).unwrap();
++        let size = (STRIDE * HEIGHT) as usize;
++        mem.write_all_at_addr(&vec![1; size], PICTURE).unwrap();
++
++        let mut gpu = device_without_renderer();
++        let blob = ResourceCreateBlob {
++            blob_mem: VIRTIO_GPU_BLOB_MEM_GUEST,
++            blob_flags: 0,
++            blob_id: 0,
++            size: size as u64,
++        };
++        gpu.resource_create_blob(0, ID, blob, vec![(PICTURE, size)], &mem)
++            .unwrap();
++        let layout = VirtioScanoutBlobData {
++            width: WIDTH,
++            height: HEIGHT,
++            drm_format: 0,
++            strides: [STRIDE, 0, 0, 0],
++            offsets: [0; 4],
++        };
++        let whole = virtio_gpu_rect {
++            x: 0.into(),
++            y: 0.into(),
++            width: WIDTH.into(),
++            height: HEIGHT.into(),
++        };
++        gpu.set_scanout(whole, 0, ID, Some(layout)).unwrap();
++        gpu.flush_resource(ID).unwrap();
++        let saved = gpu.snapshot().unwrap();
++        drop(gpu);
++
++        let mut gpu = device_without_renderer();
++        gpu.restore(saved).unwrap();
++        gpu.resume(&mem).unwrap();
++        gpu.restore_guest_blobs(&mem).unwrap();
++        gpu.flush_resource(ID).unwrap();
++        assert_eq!(picture(&mut gpu), vec![1; size]);
++
++        // The guest goes on drawing into the same memory.
++        mem.write_all_at_addr(&vec![2; size], PICTURE).unwrap();
++        gpu.flush_resource(ID).unwrap();
++        assert_eq!(picture(&mut gpu), vec![2; size]);
++    }
++}
+diff --git a/devices/src/virtio/vhost_user_backend/gpu.rs b/devices/src/virtio/vhost_user_backend/gpu.rs
+index 6844051..814beae 100644
+--- a/devices/src/virtio/vhost_user_backend/gpu.rs
++++ b/devices/src/virtio/vhost_user_backend/gpu.rs
+@@ -85,12 +85,31 @@ async fn run_ctrl_queue(
+     }
+ }
+ 
++/// Luzarix: on Windows the frontend state outlives the control queue. The queue stops when the
++/// device sleeps for a snapshot, and what the guest has made (resources, scanouts) has to be there
++/// when it wakes. The workers of the platform cannot start twice either: they own the control tube
++/// and the window thread.
++const KEEPS_STATE: bool = cfg!(windows);
++
++/// What a stopped control queue leaves behind for the next start (Luzarix).
++#[derive(Default)]
++struct KeptState {
++    /// What the fence handler works with; empty while the control queue is stopped.
++    fence_resources: Arc<Mutex<Option<gpu::FenceHandlerActivationResources<SharedReader>>>>,
++    /// Mappings of guest memory that the resources of the frontend may point into.
++    memory: Vec<GuestMemory>,
++    /// State of a snapshot, taken over by the frontend at its first start.
++    restored: Option<gpu::FrontendSnapshot>,
++    platform_workers_run: bool,
++}
++
+ struct GpuBackend {
+     ex: Executor,
+     gpu: Rc<RefCell<Gpu>>,
+     resource_bridges: Arc<Mutex<Vec<Tube>>>,
+     state: Option<Rc<RefCell<gpu::Frontend>>>,
+     fence_state: Arc<Mutex<gpu::FenceState>>,
++    kept: KeptState,
+     queue_workers: [Option<WorkerState<Arc<Mutex<Queue>>, ()>>; MAX_QUEUE_NUM],
+     // In the downstream, we may add platform workers after start_platform_workers returns.
+     platform_worker_tx: futures::channel::mpsc::UnboundedSender<TaskHandle<()>>,
+@@ -180,16 +199,18 @@ impl VhostUserDevice for GpuBackend {
+                     queue: queue.clone(),
+                 };
+ 
++                *self.kept.fence_resources.lock() = Some(gpu::FenceHandlerActivationResources {
++                    mem: mem.clone(),
++                    ctrl_queue: reader.clone(),
++                });
++                if KEEPS_STATE {
++                    self.kept.memory.push(mem.clone());
++                }
+                 let state = if let Some(s) = self.state.as_ref() {
+                     s.clone()
+                 } else {
+-                    let fence_handler_resources =
+-                        Arc::new(Mutex::new(Some(gpu::FenceHandlerActivationResources {
+-                            mem: mem.clone(),
+-                            ctrl_queue: reader.clone(),
+-                        })));
+                     let fence_handler = gpu::create_fence_handler(
+-                        fence_handler_resources,
++                        self.kept.fence_resources.clone(),
+                         self.fence_state.clone(),
+                     );
+ 
+@@ -203,12 +224,18 @@ impl VhostUserDevice for GpuBackend {
+                             )
+                             .ok_or_else(|| anyhow!("failed to initialize gpu frontend"))?,
+                     ));
++                    if let Some(snapshot) = self.kept.restored.take() {
++                        state.borrow_mut().restore(snapshot, &mem)?;
++                    }
+                     self.state = Some(state.clone());
+                     state
+                 };
+ 
+                 // Start handling platform-specific workers.
+-                self.start_platform_workers(doorbell)?;
++                if !self.kept.platform_workers_run {
++                    self.start_platform_workers(doorbell)?;
++                    self.kept.platform_workers_run = KEEPS_STATE;
++                }
+ 
+                 // Start handling the control queue.
+                 self.ex
+@@ -233,6 +260,9 @@ impl VhostUserDevice for GpuBackend {
+             let _ = self.ex.run_until(worker.queue_task.cancel());
+ 
+             if idx == 0 {
++                self.kept.fence_resources.lock().take();
++            }
++            if idx == 0 && !KEEPS_STATE {
+                 // Stop the non-queue workers if this is the control queue (where we start them).
+                 self.stop_non_queue_workers()?;
+ 
+@@ -255,7 +285,9 @@ impl VhostUserDevice for GpuBackend {
+     }
+ 
+     fn enter_suspended_state(&mut self) -> anyhow::Result<()> {
+-        self.stop_non_queue_workers()?;
++        if !KEEPS_STATE {
++            self.stop_non_queue_workers()?;
++        }
+         Ok(())
+     }
+ 
+@@ -292,11 +324,24 @@ impl VhostUserDevice for GpuBackend {
+     fn snapshot(&mut self) -> anyhow::Result<AnySnapshot> {
+         // TODO(b/289431114): Snapshot more fields if needed. Right now we just need a bare bones
+         // snapshot of the GPU to create a POC.
+-        AnySnapshot::to_any(())
++        if !KEEPS_STATE {
++            return AnySnapshot::to_any(None::<gpu::FrontendSnapshot>);
++        }
++        // The renderers of the host keep state that only they can write down.
++        anyhow::ensure!(
++            self.gpu.borrow().is_2d(),
++            "only a display without a renderer of the host can be saved"
++        );
++        let state = self
++            .state
++            .as_ref()
++            .map(|state| state.borrow().snapshot())
++            .transpose()?;
++        AnySnapshot::to_any(state)
+     }
+ 
+     fn restore(&mut self, data: AnySnapshot) -> anyhow::Result<()> {
+-        let () = AnySnapshot::from_any(data)?;
++        self.kept.restored = AnySnapshot::from_any(data)?;
+         Ok(())
+     }
+ }
+diff --git a/devices/src/virtio/vhost_user_backend/gpu/sys/linux.rs b/devices/src/virtio/vhost_user_backend/gpu/sys/linux.rs
+index e9915cb..933bb0c 100644
+--- a/devices/src/virtio/vhost_user_backend/gpu/sys/linux.rs
++++ b/devices/src/virtio/vhost_user_backend/gpu/sys/linux.rs
+@@ -405,6 +405,7 @@ pub fn run_gpu_device(opts: Options) -> anyhow::Result<()> {
+         resource_bridges,
+         state: None,
+         fence_state: Default::default(),
++        kept: Default::default(),
+         queue_workers: Default::default(),
+         platform_worker_rx,
+         platform_worker_tx,
+diff --git a/devices/src/virtio/vhost_user_backend/gpu/sys/windows.rs b/devices/src/virtio/vhost_user_backend/gpu/sys/windows.rs
+index 871a093..385d173 100644
+--- a/devices/src/virtio/vhost_user_backend/gpu/sys/windows.rs
++++ b/devices/src/virtio/vhost_user_backend/gpu/sys/windows.rs
+@@ -329,6 +329,7 @@ pub fn run_gpu_device_worker(
+         resource_bridges: Default::default(),
+         state: None,
+         fence_state: Default::default(),
++        kept: Default::default(),
+         queue_workers: Default::default(),
+         platform_worker_tx,
+         platform_worker_rx,
+-- 
+2.54.0.windows.1
+

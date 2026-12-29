@@ -1,0 +1,30 @@
+[
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 1, "method": "session.hello", "params": {
+    "client": "luzctl/0.1.0", "versions": ["1.9"], "events": [] } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 1, "result": {
+    "version": "1.9", "server": "luzd/0.1.0", "client": "luzctl",
+    "methods": ["session.hello", "devices.diagnose"], "events": [] } } },
+
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 2, "method": "devices.diagnose", "params": {
+    "device": "Shop test", "trace": { "duration_ms": 5000, "categories": ["graphics", "scheduling"] } } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 2, "result": {
+    "path": "C:\\Users\\user\\AppData\\Local\\com.luzarix.emulator\\diagnostics\\Shop test-20261224-101500.zip", "size_bytes": 7340032,
+    "files": [
+      { "name": "versions.json", "size_bytes": 812 },
+      { "name": "config.json", "size_bytes": 640 },
+      { "name": "state.json", "size_bytes": 2100 },
+      { "name": "logs/runtime.jsonl", "size_bytes": 18200 },
+      { "name": "logs/logcat.log", "size_bytes": 8388520 },
+      { "name": "trace/1798100100000.perfetto-trace", "size_bytes": 21300400 },
+      { "name": "trace/1798100100000.host.jsonl", "size_bytes": 5100 },
+      { "name": "manifest.json", "size_bytes": 1450 } ],
+    "left_out": [
+      { "name": "logs/logcat.log", "reason": "its first 3.1 MiB are not in the bundle" },
+      { "name": "crash/crosvm-crash-1798000000.dmp",
+        "reason": "it is memory of the crashed process, asked for with `memory`" } ] } } },
+
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 3, "method": "devices.diagnose", "params": {
+    "device": "Shop two" } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 3, "error": {
+    "code": -32004, "message": "no device `Shop two`", "data": { "kind": "not_found", "retryable": false } } } }
+]

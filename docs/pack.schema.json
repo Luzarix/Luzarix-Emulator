@@ -1,0 +1,190 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:luzarix:pack:1",
+  "title": "Luzarix Emulator pack manifest 1.x",
+  "description": "Downloadable runtime or Android image pack. Contract: docs/packs.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["luz_pack", "id", "kind", "version", "platform", "lvb", "files", "licenses"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "luz_pack": { "type": "string", "pattern": "^1\\.(0|[1-9][0-9]*)$" },
+    "id": { "$ref": "#/$defs/id" },
+    "kind": { "enum": ["runtime", "image"] },
+    "version": { "type": "string", "pattern": "^[0-9]+(\\.[0-9]+){1,3}(-[a-z0-9.]+)?$" },
+    "description": { "type": "string" },
+    "platform": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["arch"],
+      "properties": {
+        "os": { "enum": ["windows", "macos"], "description": "Host OS of a runtime pack." },
+        "arch": { "enum": ["x86_64", "arm64"], "description": "Host arch of a runtime pack, guest arch of an image pack." }
+      }
+    },
+    "lvb": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["major", "minor_min", "minor_max"],
+      "properties": {
+        "major": { "const": 1 },
+        "minor_min": { "type": "integer", "minimum": 0 },
+        "minor_max": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "requires": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "runtime": { "type": "string", "pattern": "^[0-9]+(\\.[0-9]+){1,3}$", "description": "Lowest runtime version an image needs." }
+      }
+    },
+    "android": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "api_level", "variant", "source", "signed_with"],
+      "properties": {
+        "version": { "type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?$" },
+        "api_level": { "type": "integer", "minimum": 30 },
+        "variant": { "enum": ["none", "gapps", "microg"] },
+        "source": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["branch", "target", "build_id"],
+          "properties": {
+            "branch": { "type": "string" },
+            "target": { "type": "string" },
+            "build_id": { "type": "string", "pattern": "^[A-Za-z0-9._-]+$" }
+          }
+        },
+        "signed_with": { "type": "string", "pattern": "^[a-z0-9.-]+$", "description": "Vault entry name of the signing keys, never the keys." },
+        "features": {
+          "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$" },
+          "description": "luz_pack 1.1: what the image's own software supports beyond the board; `layers`: it mounts a device's layers (ADR 0012); `guest_vulkan`: the board's own guest Vulkan driver serves the GPU mode (ADR 0020); `agent`: it has the Luzarix agent (ADR 0047); `app_<name>`: an app the owner of a device can pick (ADR 0051)."
+        }
+      }
+    },
+    "made_of": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["base", "base_version", "system", "build"],
+      "description": "luz_pack 1.3: an image made of a user's system image over an installed image (ADR 0047).",
+      "properties": {
+        "base": { "$ref": "#/$defs/id" },
+        "base_version": { "type": "string" },
+        "system": { "type": "string", "description": "The name of the user's file." },
+        "build": { "type": "string" },
+        "notes": { "type": "array", "items": { "type": "string" }, "description": "What is missing or may not work, for people." }
+      }
+    },
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["features"],
+      "properties": {
+        "features": {
+          "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$" },
+          "description": "luz_pack 1.3: what this pack's programs can do that those of an older pack cannot; `memory_return`: memory the guest frees goes back to the host (crosvm patch 0015); `host_sound`: the device's sound goes to its runtime (crosvm patch 0016); `snapshots`: a running device can be saved and go on later (crosvm patches 0020-0023)."
+        }
+      }
+    },
+    "files": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/file" }
+    },
+    "licenses": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/license" }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "kind": { "const": "image" } } },
+      "then": {
+        "required": ["android"],
+        "not": { "required": ["runtime"] },
+        "properties": {
+          "files": {
+            "allOf": [
+              { "contains": { "$ref": "#/$defs/role-kernel" } },
+              { "contains": { "$ref": "#/$defs/role-initramfs" } },
+              { "contains": { "$ref": "#/$defs/role-super" } }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "kind": { "const": "runtime" } } },
+      "then": {
+        "not": { "anyOf": [{ "required": ["android"] }, { "required": ["made_of"] }] },
+        "properties": {
+          "platform": { "required": ["os", "arch"] },
+          "files": { "contains": { "$ref": "#/$defs/role-luzvm" } }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$" },
+    "file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "role", "url", "sha256", "size_bytes"],
+      "properties": {
+        "path": { "type": "string", "pattern": "^(?!/)(?!.*(^|/)\\.\\.(/|$))[A-Za-z0-9._/-]+$", "description": "Relative path inside the installed pack." },
+        "role": { "enum": ["kernel", "initramfs", "super", "vbmeta", "misc", "metadata", "userdata", "luzvm", "luzctl", "library", "license", "other"] },
+        "url": {
+          "type": "string", "pattern": "^(https://\\S+|(?!.*\\.\\.)[A-Za-z0-9][A-Za-z0-9._/-]*)$",
+          "description": "Where the file is downloaded from (compressed when `compression` says so); luz_pack 1.2: also a name relative to the manifest's own address (ADR 0028)."
+        },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Of the installed file." },
+        "size_bytes": { "type": "integer", "minimum": 1, "description": "Of the installed file." },
+        "compression": { "enum": ["none", "zstd"], "default": "none" },
+        "download": { "$ref": "#/$defs/download" }
+      }
+    },
+    "download": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sha256", "size_bytes"],
+      "description": "luz_pack 1.2: what is downloaded when it differs from the installed file — compressed, or split into parts below GitHub's 2 GiB asset limit (ADR 0028).",
+      "properties": {
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Of the whole downloaded file (the parts joined)." },
+        "size_bytes": { "type": "integer", "minimum": 1 },
+        "parts": {
+          "type": "array", "minItems": 2,
+          "description": "The downloaded file in order; `url` of the file is then not fetched.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["url", "sha256", "size_bytes"],
+            "properties": {
+              "url": { "type": "string", "pattern": "^(https://\\S+|(?!.*\\.\\.)[A-Za-z0-9][A-Za-z0-9._/-]*)$" },
+              "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+              "size_bytes": { "type": "integer", "minimum": 1, "maximum": 2040109465 }
+            }
+          }
+        }
+      }
+    },
+    "license": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["spdx", "components"],
+      "properties": {
+        "spdx": { "type": "string" },
+        "components": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "sources_url": { "type": "string", "pattern": "^https://" }
+      },
+      "if": { "properties": { "spdx": { "pattern": "GPL" } } },
+      "then": { "required": ["sources_url"] }
+    },
+    "role-kernel": { "required": ["role"], "properties": { "role": { "const": "kernel" } } },
+    "role-initramfs": { "required": ["role"], "properties": { "role": { "const": "initramfs" } } },
+    "role-super": { "required": ["role"], "properties": { "role": { "const": "super" } } },
+    "role-luzvm": { "required": ["role"], "properties": { "role": { "const": "luzvm" } } }
+  }
+}

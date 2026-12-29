@@ -1,0 +1,5 @@
+iccprofile.xml: host/commands/modem_simulator/files/iccprofile_for_sim0.xml of device/google/cuttlefish
+(android.googlesource.com, branch main, fetched 2026-12-01). Copyright (C) The Android Open Source Project,
+licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0).
+The modem simulator (luz-hal-host, modem) ports the AT dialect of the same project.
+It replaces the subscriber data of the profile per device (IMSI, ICCID, MNC length, MSISDN).

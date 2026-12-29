@@ -1,0 +1,260 @@
+{
+  "$defs": {
+    "AppEntry": {
+      "additionalProperties": false,
+      "description": "One app.",
+      "properties": {
+        "file": {
+          "description": "The APK in the recipe's folder.",
+          "type": "string"
+        },
+        "install": {
+          "$ref": "#/$defs/Install",
+          "default": "system"
+        },
+        "splits": {
+          "description": "More APK files of the same app (split APKs).",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 64,
+          "type": "array"
+        }
+      },
+      "required": [
+        "file"
+      ],
+      "type": "object"
+    },
+    "FileEntry": {
+      "additionalProperties": false,
+      "description": "One file or one folder with everything in it.",
+      "properties": {
+        "from": {
+          "description": "The file or folder in the recipe's folder.",
+          "type": "string"
+        },
+        "mode": {
+          "description": "Rights of the file, or of every file of the folder; absent: `0644`. Folders are `0755`.",
+          "pattern": "^0[0-7]{3}$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "owner": {
+          "$ref": "#/$defs/Owner",
+          "default": "root"
+        },
+        "to": {
+          "description": "Where it goes: a path under `/product/` or `/system_ext/`.",
+          "pattern": "^/(product|system_ext)/.+$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
+    "Install": {
+      "description": "How an app is installed.",
+      "oneOf": [
+        {
+          "const": "system",
+          "description": "A part of the system: it cannot be uninstalled.",
+          "type": "string"
+        },
+        {
+          "const": "privileged",
+          "description": "A part of the system with the privileged permissions its manifest asks for.",
+          "type": "string"
+        },
+        {
+          "const": "user",
+          "description": "As if the user had installed it: it can be uninstalled. Installed at the first start.",
+          "type": "string"
+        }
+      ]
+    },
+    "Owner": {
+      "description": "Owner and group.",
+      "oneOf": [
+        {
+          "enum": [
+            "root",
+            "system"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "root:shell",
+          "description": "For programs the ADB shell runs, as in `/system/bin`.",
+          "type": "string"
+        }
+      ]
+    },
+    "Run": {
+      "description": "When a script runs; always after Android's start.",
+      "oneOf": [
+        {
+          "enum": [
+            "every_start"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "first_start",
+          "description": "Once: at the device's first start with the layer.",
+          "type": "string"
+        }
+      ]
+    },
+    "ScriptEntry": {
+      "additionalProperties": false,
+      "description": "One script for `/system/bin/sh`.",
+      "properties": {
+        "file": {
+          "description": "The script in the recipe's folder.",
+          "type": "string"
+        },
+        "run": {
+          "$ref": "#/$defs/Run",
+          "default": "first_start"
+        },
+        "timeout_s": {
+          "description": "The script is ended after this many seconds; absent: 60.",
+          "format": "uint16",
+          "maximum": 600,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "file"
+      ],
+      "type": "object"
+    },
+    "Settings": {
+      "additionalProperties": false,
+      "description": "Values of Android's settings by table, as `settings put <table> <name> <value>`.",
+      "properties": {
+        "global": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "secure": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "system": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$id": "urn:luzarix:luz-recipe:1.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "A recipe: apps, files, defaults and scripts that a device gets on top of its image.",
+  "properties": {
+    "$schema": {
+      "description": "Path or URL of `recipe.schema.json`, for editors; the service does not read it.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "apps": {
+      "description": "Apps to install.",
+      "items": {
+        "$ref": "#/$defs/AppEntry"
+      },
+      "maxItems": 200,
+      "type": "array"
+    },
+    "files": {
+      "description": "Files and folders for the partitions `product` and `system_ext`.",
+      "items": {
+        "$ref": "#/$defs/FileEntry"
+      },
+      "maxItems": 1000,
+      "type": "array"
+    },
+    "image": {
+      "description": "The installed image the recipe is for (`luzctl images list`). Absent: any image of this computer's processor; needed\nfor `remove`.",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "luz_recipe": {
+      "description": "Format version `1.<minor>`.",
+      "pattern": "^1\\.(0|[1-9][0-9]*)$",
+      "type": "string"
+    },
+    "name": {
+      "description": "Shown name of the layer.",
+      "maxLength": 64,
+      "minLength": 1,
+      "type": "string"
+    },
+    "properties": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Android properties. `persist.*` is set once, the others at every start.",
+      "propertyNames": {
+        "pattern": "^(persist|debug|log\\.tag|dalvik\\.vm|ro\\.config)\\.[A-Za-z0-9._-]+$"
+      },
+      "type": "object"
+    },
+    "remove": {
+      "description": "Folders of the image's apps the device must not have, as `/product/app/Calendar`.",
+      "items": {
+        "pattern": "^/(product|system_ext)/(app|priv-app)/[A-Za-z0-9._-]+$",
+        "type": "string"
+      },
+      "maxItems": 200,
+      "type": "array"
+    },
+    "scripts": {
+      "description": "Shell scripts the device runs as root.",
+      "items": {
+        "$ref": "#/$defs/ScriptEntry"
+      },
+      "maxItems": 32,
+      "type": "array"
+    },
+    "settings": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Settings"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Android settings, set once at the device's first start with the layer."
+    }
+  },
+  "required": [
+    "luz_recipe",
+    "name"
+  ],
+  "title": "luz_recipe 1.0",
+  "type": "object"
+}

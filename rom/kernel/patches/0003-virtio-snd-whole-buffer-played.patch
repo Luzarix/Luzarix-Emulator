@@ -1,0 +1,89 @@
+From: Luzarix Emulator
+Subject: [PATCH] ALSA: virtio: a whole buffer played between two looks is an xrun
+
+The driver tells ALSA the position in the buffer, a number that starts again after each buffer. If the device
+completes every message of a full buffer before the guest looks at the position again (a device saved while it plays,
+a busy computer), the position is the same as before. ALSA then takes the buffer for full and waits for room, the
+queue is empty, and nothing moves until the stream is opened again: Android stays silent.
+
+The driver knows better: the device had the whole buffer and has no message left. That is an xrun, and the program
+goes on after it as after every other one.
+
+SPDX-License-Identifier: GPL-2.0-only
+---
+--- a/sound/virtio/virtio_pcm_ops.c
++++ b/sound/virtio/virtio_pcm_ops.c
+@@ -433,6 +433,41 @@
+ }
+ 
+ /**
++ * virtsnd_pcm_hw_ptr() - Get the position of the device in the buffer.
++ * @vss: VirtIO PCM substream.
++ *
++ * A busy guest looks late, and the device may have completed every message of
++ * a full buffer since the last look. The position has then gone all the way
++ * round and stands where it stood, as if the device had done nothing: ALSA
++ * would wait for room in a buffer nobody works on. All of it was played (or
++ * recorded) and nothing is queued, which is an xrun.
++ *
++ * Context: Any context. Takes and releases the VirtIO substream spinlock.
++ * Return: Position in bytes, SNDRV_PCM_POS_XRUN after a whole buffer.
++ */
++static snd_pcm_uframes_t virtsnd_pcm_hw_ptr(struct virtio_pcm_substream *vss)
++{
++	const struct snd_pcm_indirect *seen = &vss->pcm_indirect;
++	snd_pcm_uframes_t hw_ptr;
++	unsigned long flags;
++	bool full;
++
++	spin_lock_irqsave(&vss->lock, flags);
++	/* Whether the device had the whole buffer when we looked last. */
++	if (vss->direction == SNDRV_PCM_STREAM_PLAYBACK)
++		full = seen->hw_ready >= (int)seen->hw_buffer_size;
++	else
++		full = !seen->hw_ready;
++	hw_ptr = vss->hw_ptr;
++	if (vss->xfer_enabled && full && !vss->msg_count &&
++	    hw_ptr == seen->hw_io)
++		hw_ptr = SNDRV_PCM_POS_XRUN;
++	spin_unlock_irqrestore(&vss->lock, flags);
++
++	return hw_ptr;
++}
++
++/**
+  * virtsnd_pcm_pb_pointer() - Get the current hardware position for the PCM
+  *                         substream for playback.
+  * @substream: Kernel ALSA substream.
+@@ -444,10 +479,14 @@
+ virtsnd_pcm_pb_pointer(struct snd_pcm_substream *substream)
+ {
+ 	struct virtio_pcm_substream *vss = snd_pcm_substream_chip(substream);
++	snd_pcm_uframes_t hw_ptr = virtsnd_pcm_hw_ptr(vss);
++
++	if (hw_ptr == SNDRV_PCM_POS_XRUN)
++		return hw_ptr;
+ 
+ 	return snd_pcm_indirect_playback_pointer(substream,
+ 		&vss->pcm_indirect,
+-		vss->hw_ptr);
++		hw_ptr);
+ }
+ 
+ /**
+@@ -462,10 +501,14 @@
+ virtsnd_pcm_cp_pointer(struct snd_pcm_substream *substream)
+ {
+ 	struct virtio_pcm_substream *vss = snd_pcm_substream_chip(substream);
++	snd_pcm_uframes_t hw_ptr = virtsnd_pcm_hw_ptr(vss);
++
++	if (hw_ptr == SNDRV_PCM_POS_XRUN)
++		return hw_ptr;
+ 
+ 	return snd_pcm_indirect_capture_pointer(substream,
+ 		&vss->pcm_indirect,
+-		vss->hw_ptr);
++		hw_ptr);
+ }
+ 
+ static void virtsnd_pcm_trans_copy(struct snd_pcm_substream *substream,

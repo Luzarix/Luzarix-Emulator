@@ -1,0 +1,18 @@
+diff --git a/devices/src/virtio/input/mod.rs b/devices/src/virtio/input/mod.rs
+index 8e805e3..28db247 100644
+--- a/devices/src/virtio/input/mod.rs
++++ b/devices/src/virtio/input/mod.rs
+@@ -509,7 +509,12 @@ impl<T: EventSource> Worker<T> {
+                         }
+                     }
+                     Token::InputEventsAvailable => match self.event_source.receive_events() {
+-                        Err(e) => error!("error receiving events: {}", e),
++                        Err(e) => {
++                            // A closed pipe stays readable on Windows: stop polling it instead of
++                            // spinning on the same error.
++                            error!("error receiving events for '{}', source removed: {}", self.name, e);
++                            let _ = wait_ctx.delete(&self.event_source);
++                        }
+                         Ok(_cnt) => eventq_needs_interrupt |= self.send_events(),
+                     },
+                     Token::Kill => {

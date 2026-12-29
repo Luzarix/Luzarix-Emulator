@@ -1,0 +1,24 @@
+---
+source: bins/luzctl/src/args_streams.rs
+expression: "parsed.join(\"\\n\\n\")"
+---
+streams list
+=> Ok(Invocation { json: false, command: StreamsList })
+
+--json streams list
+=> Ok(Invocation { json: true, command: StreamsList })
+
+streams start Phone http://127.0.0.1:8889/phone/whip
+=> Ok(Invocation { json: false, command: StreamsStart { device: "Phone", url: "http://127.0.0.1:8889/phone/whip", token: None, fps: None, bitrate_kbps: None, codec: None, sound: false } })
+
+streams start Phone http://127.0.0.1:8889/phone/whip --sound
+=> Ok(Invocation { json: false, command: StreamsStart { device: "Phone", url: "http://127.0.0.1:8889/phone/whip", token: None, fps: None, bitrate_kbps: None, codec: None, sound: true } })
+
+streams start Phone http://127.0.0.1:8889/phone/whip --codec hevc
+=> Ok(Invocation { json: false, command: StreamsStart { device: "Phone", url: "http://127.0.0.1:8889/phone/whip", token: None, fps: None, bitrate_kbps: None, codec: Some("hevc"), sound: false } })
+
+streams start Phone https://media.example/whip --token t0k3n --fps 15 --bitrate-kbps 2500
+=> Ok(Invocation { json: false, command: StreamsStart { device: "Phone", url: "https://media.example/whip", token: Some("t0k3n"), fps: Some(15), bitrate_kbps: Some(2500), codec: None, sound: false } })
+
+streams stop 3f2a9c1d
+=> Ok(Invocation { json: false, command: StreamsStop { stream: "3f2a9c1d" } })

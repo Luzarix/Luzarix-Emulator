@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright 2026 The Luzarix Authors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- No lock screen: Android's own "lock screen disabled by default", on the devices that boot with
+     androidboot.luzarix.lockscreen=none (luzvm, device spec `lock_screen: false`). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.luzarix.overlay.nolockscreen">
+    <application android:hasCode="false" />
+    <overlay
+        android:targetPackage="android"
+        android:isStatic="true"
+        android:priority="10"
+        android:requiredSystemPropertyName="ro.boot.luzarix.lockscreen"
+        android:requiredSystemPropertyValue="none" />
+</manifest>

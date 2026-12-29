@@ -1,0 +1,590 @@
+From a69f7386af54317c13689b756049e2f85b03d842 Mon Sep 17 00:00:00 2001
+From: The Luzarix Authors <noreply@luzarix.invalid>
+Date: Thu, 24 Dec 2026 07:42:49 +0200
+Subject: [PATCH] Luzarix 0021: a snapshot on WHPX has the whole state of the
+ processors, and their time stands still
+
+Registers that crosvm left out: TSC_AUX, page attributes, memory types, extended states, the TSC deadline, the local APIC
+as a whole, and with a guest of Hyper-V its registers, pages and timers. The time of the partition stops while the VM is
+suspended or loaded, and the time stamp counter goes on from its saved value; it followed the one of the host before.
+---
+ hypervisor/src/whpx.rs              |   1 +
+ hypervisor/src/whpx/guest_blocks.rs |  37 +++
+ hypervisor/src/whpx/saved_state.rs  | 360 ++++++++++++++++++++++++++++
+ hypervisor/src/whpx/vcpu.rs         |  38 ++-
+ hypervisor/src/whpx/vm.rs           |  16 +-
+ vm_control/src/lib.rs               |   6 +
+ 6 files changed, 438 insertions(+), 20 deletions(-)
+ create mode 100644 hypervisor/src/whpx/saved_state.rs
+
+diff --git a/hypervisor/src/whpx.rs b/hypervisor/src/whpx.rs
+index 1723855..1abd267 100644
+--- a/hypervisor/src/whpx.rs
++++ b/hypervisor/src/whpx.rs
+@@ -36,6 +36,7 @@ macro_rules! check_whpx {
+ 
+ mod guest_blocks;
+ use guest_blocks::GuestBlocks;
++mod saved_state;
+ mod types;
+ mod vcpu;
+ pub use vcpu::*;
+diff --git a/hypervisor/src/whpx/guest_blocks.rs b/hypervisor/src/whpx/guest_blocks.rs
+index 627f1ee..f3ab53f 100644
+--- a/hypervisor/src/whpx/guest_blocks.rs
++++ b/hypervisor/src/whpx/guest_blocks.rs
+@@ -333,4 +333,41 @@ mod tests {
+         blocks.mem.write_obj_at_addr(40u8, at).expect("write");
+         assert_eq!(run(), 41);
+     }
++
++    /// A VM that comes back from a snapshot starts with all blocks absent, its page tables too.
++    #[test]
++    fn page_tables_may_be_in_an_absent_block() {
++        let Some(vm) = vm() else { return };
++        let (_, blocks) = blocks(&vm);
++        let vcpu = vm.create_vcpu(0).expect("vcpu");
++        // out 0x10, al
++        let code = GuestAddress(6 * BLOCK + 0x1000);
++        blocks.mem.write_all_at_addr(&[0xe6, 0x10], code).unwrap();
++        // One large page of 4 MiB for the code (address 12 MiB).
++        let directory = GuestAddress(5 * BLOCK);
++        let entry = 6 * BLOCK as u32 | 0x83;
++        blocks
++            .mem
++            .write_obj_at_addr(entry, directory.unchecked_add(4 * 3))
++            .unwrap();
++        let mut sregs = vcpu.get_sregs().expect("sregs");
++        for segment in [&mut sregs.cs, &mut sregs.ds, &mut sregs.ss] {
++            segment.base = 0;
++            segment.limit_bytes = u32::MAX;
++            segment.type_ = 3;
++            (segment.s, segment.present, segment.db, segment.g) = (1, 1, 1, 1);
++        }
++        sregs.cs.type_ = 11;
++        sregs.cr3 = directory.offset();
++        sregs.cr4 |= 0x10;
++        sregs.cr0 |= 0x8000_0001;
++        vcpu.set_sregs(&sregs).expect("sregs");
++        let mut regs = vcpu.get_regs().expect("regs");
++        regs.rip = code.offset();
++        regs.rflags = 2;
++        vcpu.set_regs(&regs).expect("regs");
++        let exit = vcpu.run().expect("run");
++        assert!(matches!(exit, VcpuExit::Io), "{exit:?}");
++        assert!(!blocks.absent.lock().contains(&5) && !blocks.absent.lock().contains(&6));
++    }
+ }
+diff --git a/hypervisor/src/whpx/saved_state.rs b/hypervisor/src/whpx/saved_state.rs
+new file mode 100644
+index 0000000..bfc9c1b
+--- /dev/null
++++ b/hypervisor/src/whpx/saved_state.rs
+@@ -0,0 +1,360 @@
++// Copyright 2026 The Luzarix Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++//! What a snapshot needs of a virtual processor beyond crosvm's own list (Luzarix).
++//!
++//! - *Time.* The time of the partition stands still from the moment the processors stop until they
++//!   run again: `WHvSuspendPartitionTime` holds the time stamp counter, the reference time and the
++//!   timers of all processors at once, so that they stay equal to each other. A loaded guest goes on
++//!   from the counter it was saved with; the counter of the host would jump, and back after a
++//!   restart of the computer.
++//! - *Registers* the guest set once at its start: page attributes, memory types, the number of the
++//!   processor that `rdtscp` returns, and what Hyper-V offers to a guest that asked for it.
++//! - *Pages and timers of the hypervisor*: message page, event page, synthetic timers and the whole
++//!   local APIC.
++
++use core::ffi::c_void;
++use std::ops::RangeInclusive;
++use std::sync::LazyLock;
++
++use base::error;
++use base::warn;
++use base::Error;
++use base::Result;
++use libc::ENOTSUP;
++use serde::Deserialize;
++use serde::Serialize;
++use winapi::shared::winerror::S_OK;
++use winapi::um::libloaderapi::GetModuleHandleA;
++use winapi::um::libloaderapi::GetProcAddress;
++
++use super::whpx_sys::*;
++use super::SafePartition;
++
++const TSC: i32 = 0x2000;
++const TSC_DEADLINE: i32 = 0x2095;
++const GUEST_OS_ID: i32 = 0x5002;
++
++/// Registers with a meaning on every machine, by ranges; saved when the processor has them.
++const MACHINE: &[RangeInclusive<i32>] = &[
++    0x2004..=0x2004, // page attributes
++    0x200E..=0x200E, // memory types: the usual one, variable ranges, their masks, fixed ranges
++    0x2010..=0x2017,
++    0x2040..=0x2047,
++    0x2070..=0x207A,
++    0x207B..=0x207B, // TSC_AUX
++    0x2084..=0x2084, // speculation control
++    0x208B..=0x208D, // extended states of the supervisor, control flow of user and supervisor
++    0x2098..=0x2098, // umwait
++];
++
++/// Registers of Hyper-V, in the order a guest writes them: its name comes before the hypercall
++/// page, the pages before the control of the interrupt controller.
++const HYPER_V: &[RangeInclusive<i32>] = &[
++    GUEST_OS_ID..=GUEST_OS_ID,
++    0x5001..=0x5001, // hypercall page
++    0x5013..=0x5013, // assist page
++    0x5017..=0x5017, // reference TSC page
++    0x4013..=0x4013, // message page
++    0x4012..=0x4012, // event page
++    0x4000..=0x400F, // interrupt sources
++    0x4010..=0x4010, // control
++];
++
++/// WHV_VIRTUAL_PROCESSOR_STATE_TYPE: message page, event page, timers.
++const HYPER_V_STATES: [i32; 3] = [0, 1, 2];
++
++const PAGE: usize = 4096;
++
++#[derive(Serialize, Deserialize, Debug)]
++pub(super) struct SavedState {
++    tsc: u64,
++    tsc_deadline: u64,
++    registers: Vec<(i32, [u64; 2])>,
++    /// Empty when the guest does not use Hyper-V.
++    states: Vec<(i32, Vec<u8>)>,
++    apic: Vec<u8>,
++}
++
++/// The processor does not run, and the time of the partition stands still.
++pub(super) fn save(partition: &SafePartition, index: u32) -> Result<SavedState> {
++    let guest_of_hyper_v =
++        register(partition, index, GUEST_OS_ID).is_ok_and(|value| value != [0, 0]);
++    let mut names = MACHINE.to_vec();
++    let mut states = Vec::new();
++    if guest_of_hyper_v {
++        names.extend_from_slice(HYPER_V);
++        for kind in HYPER_V_STATES {
++            states.push((kind, state(partition, index, kind)?));
++        }
++    }
++    Ok(SavedState {
++        tsc: register(partition, index, TSC)?[0],
++        tsc_deadline: register(partition, index, TSC_DEADLINE).map_or(0, |value| value[0]),
++        registers: names
++            .into_iter()
++            .flatten()
++            .filter_map(|name| Some((name, register(partition, index, name).ok()?)))
++            .collect(),
++        states,
++        apic: apic(partition, index)?,
++    })
++}
++
++/// Before the first run of the processor, with the time of the partition stopped.
++pub(super) fn load(partition: &SafePartition, index: u32, saved: &SavedState) -> Result<()> {
++    set_apic(partition, index, &saved.apic)?;
++    for (name, value) in &saved.registers {
++        if register(partition, index, *name).as_ref() == Ok(value) {
++            continue;
++        }
++        if let Err(e) = set_register(partition, index, *name, *value) {
++            error!("register {name:#x} of processor {index} was not loaded: {e}");
++            return Err(e);
++        }
++    }
++    for (kind, bytes) in &saved.states {
++        if let Err(e) = set_state(partition, index, *kind, bytes) {
++            error!("state {kind} of processor {index} was not loaded: {e}");
++            return Err(e);
++        }
++    }
++    set_register(partition, index, TSC, [saved.tsc, 0])?;
++    // Writing a deadline arms the timer, zero disarms it.
++    if saved.tsc_deadline != 0 {
++        set_register(partition, index, TSC_DEADLINE, [saved.tsc_deadline, 0])?;
++    }
++    let tsc = register(partition, index, TSC)?[0];
++    if tsc != saved.tsc {
++        warn!(
++            "the time of processor {index} did not stand still while it was loaded: {} ticks",
++            tsc.wrapping_sub(saved.tsc)
++        );
++    }
++    Ok(())
++}
++
++/// Stops the time of the partition and returns its reference time (100 ns). No processor runs.
++pub(super) fn stop_time(partition: &SafePartition) -> Result<u64> {
++    // SAFETY: the partition is ours and set up.
++    check_whpx!(unsafe { WHvSuspendPartitionTime(partition.partition) })?;
++    let mut property = WHV_PARTITION_PROPERTY::default();
++    let mut written = 0;
++    // SAFETY: the property lives through the call, and its size is passed.
++    check_whpx!(unsafe {
++        WHvGetPartitionProperty(
++            partition.partition,
++            WHV_PARTITION_PROPERTY_CODE_WHvPartitionPropertyCodeReferenceTime,
++            &mut property as *mut _ as *mut c_void,
++            size_of::<WHV_PARTITION_PROPERTY>() as u32,
++            &mut written,
++        )
++    })?;
++    // SAFETY: every bit pattern of this member is a number.
++    Ok(unsafe { property.ReferenceTime })
++}
++
++/// Sets the reference time and lets the time of the partition go on.
++pub(super) fn start_time(partition: &SafePartition, reference: u64) -> Result<()> {
++    if stop_time(partition)? != reference {
++        let property = WHV_PARTITION_PROPERTY {
++            ReferenceTime: reference,
++        };
++        // SAFETY: as above.
++        check_whpx!(unsafe {
++            WHvSetPartitionProperty(
++                partition.partition,
++                WHV_PARTITION_PROPERTY_CODE_WHvPartitionPropertyCodeReferenceTime,
++                &property as *const _ as *const c_void,
++                size_of::<u64>() as u32,
++            )
++        })?;
++    }
++    // SAFETY: the partition is ours.
++    check_whpx!(unsafe { WHvResumePartitionTime(partition.partition) })
++}
++
++fn register(partition: &SafePartition, index: u32, name: i32) -> Result<[u64; 2]> {
++    let mut value = WHV_REGISTER_VALUE::default();
++    // SAFETY: one name and room for one value.
++    check_whpx!(unsafe {
++        WHvGetVirtualProcessorRegisters(partition.partition, index, &name, 1, &mut value)
++    })?;
++    // SAFETY: a register value is 16 bytes, and every bit pattern of them is two numbers.
++    Ok(unsafe { std::mem::transmute::<WHV_REGISTER_VALUE, [u64; 2]>(value) })
++}
++
++fn set_register(partition: &SafePartition, index: u32, name: i32, value: [u64; 2]) -> Result<()> {
++    // SAFETY: a register value is 16 bytes, and it has a member for every bit pattern (Reg128).
++    let value = unsafe { std::mem::transmute::<[u64; 2], WHV_REGISTER_VALUE>(value) };
++    // SAFETY: one name and one value.
++    check_whpx!(unsafe {
++        WHvSetVirtualProcessorRegisters(partition.partition, index, &name, 1, &value)
++    })
++}
++
++fn apic(partition: &SafePartition, index: u32) -> Result<Vec<u8>> {
++    let mut bytes = vec![0u8; PAGE];
++    let mut written = 0;
++    // SAFETY: the buffer has the size that is passed.
++    check_whpx!(unsafe {
++        WHvGetVirtualProcessorInterruptControllerState2(
++            partition.partition,
++            index,
++            bytes.as_mut_ptr().cast(),
++            bytes.len() as u32,
++            &mut written,
++        )
++    })?;
++    bytes.truncate(written as usize);
++    Ok(bytes)
++}
++
++fn set_apic(partition: &SafePartition, index: u32, bytes: &[u8]) -> Result<()> {
++    // SAFETY: the buffer has the size that is passed.
++    check_whpx!(unsafe {
++        WHvSetVirtualProcessorInterruptControllerState2(
++            partition.partition,
++            index,
++            bytes.as_ptr().cast(),
++            bytes.len() as u32,
++        )
++    })
++}
++
++type GetState = unsafe extern "system" fn(
++    WHV_PARTITION_HANDLE,
++    u32,
++    i32,
++    *mut c_void,
++    u32,
++    *mut u32,
++) -> HRESULT;
++type SetState =
++    unsafe extern "system" fn(WHV_PARTITION_HANDLE, u32, i32, *const c_void, u32) -> HRESULT;
++
++/// `WHvGetVirtualProcessorState` and its counterpart, looked up by name: Windows before version
++/// 2004 has no such functions.
++static STATE: LazyLock<Option<(GetState, SetState)>> = LazyLock::new(|| {
++    // SAFETY: the names are valid C strings, and the module stays loaded because this program
++    // links to it.
++    let (get, set) = unsafe {
++        let module = GetModuleHandleA(c"WinHvPlatform.dll".as_ptr());
++        if module.is_null() {
++            return None;
++        }
++        (
++            GetProcAddress(module, c"WHvGetVirtualProcessorState".as_ptr()),
++            GetProcAddress(module, c"WHvSetVirtualProcessorState".as_ptr()),
++        )
++    };
++    if get.is_null() || set.is_null() {
++        return None;
++    }
++    // SAFETY: the functions of these names have these signatures (WinHvPlatform.h).
++    Some(unsafe {
++        (
++            std::mem::transmute::<*mut _, GetState>(get),
++            std::mem::transmute::<*mut _, SetState>(set),
++        )
++    })
++});
++
++fn state(partition: &SafePartition, index: u32, kind: i32) -> Result<Vec<u8>> {
++    let (get, _) = (*STATE).ok_or(Error::new(ENOTSUP))?;
++    let mut bytes = vec![0u8; PAGE];
++    let mut written = 0;
++    // SAFETY: the buffer has the size that is passed.
++    let result = check_whpx!(unsafe {
++        get(
++            partition.partition,
++            index,
++            kind,
++            bytes.as_mut_ptr().cast(),
++            bytes.len() as u32,
++            &mut written,
++        )
++    });
++    if let Err(e) = result {
++        error!("state {kind} of processor {index} was not saved: {e}");
++        return Err(e);
++    }
++    bytes.truncate(written as usize);
++    Ok(bytes)
++}
++
++fn set_state(partition: &SafePartition, index: u32, kind: i32, bytes: &[u8]) -> Result<()> {
++    let (_, set) = (*STATE).ok_or(Error::new(ENOTSUP))?;
++    // SAFETY: the buffer has the size that is passed.
++    check_whpx!(unsafe {
++        set(
++            partition.partition,
++            index,
++            kind,
++            bytes.as_ptr().cast(),
++            bytes.len() as u32,
++        )
++    })
++}
++
++#[cfg(test)]
++mod tests {
++    use vm_memory::GuestAddress;
++    use vm_memory::GuestMemory;
++
++    use super::super::Whpx;
++    use super::super::WhpxFeature;
++    use super::super::WhpxVm;
++    use super::*;
++    use crate::CpuId;
++    use crate::VmX86_64;
++
++    fn vm(processors: usize) -> Option<WhpxVm> {
++        if !Whpx::is_enabled() {
++            return None;
++        }
++        let whpx = Whpx::new().expect("whpx");
++        let apic = Whpx::check_whpx_feature(WhpxFeature::LocalApicEmulation).expect("features");
++        let mem = GuestMemory::new(&[(GuestAddress(0), 4 << 20)]).expect("guest memory");
++        Some(WhpxVm::new(&whpx, processors, mem, CpuId::new(0), apic).expect("vm"))
++    }
++
++    const TSC_AUX: i32 = 0x207B;
++
++    fn processors(vm: &WhpxVm) -> Vec<std::sync::Arc<dyn crate::VcpuX86_64>> {
++        (0..2).map(|id| vm.create_vcpu(id).expect("vcpu")).collect()
++    }
++
++    /// One VM after the other: the hypervisor refuses some mappings of two VMs of one process.
++    #[test]
++    fn processors_get_their_registers_and_the_same_time() {
++        let Some(from) = vm(2) else { return };
++        let running = processors(&from);
++        let partition = from.partition();
++        set_register(partition, 1, TSC_AUX, [7, 0]).expect("aux");
++        let reference = stop_time(partition).expect("stop");
++        for index in 0..2 {
++            set_register(partition, index, TSC, [1 << 50, 0]).expect("tsc");
++        }
++        let saved: Vec<_> = (0..2).map(|i| save(partition, i).expect("save")).collect();
++        assert_eq!(saved[0].tsc, 1 << 50);
++        drop((running, from));
++
++        let to = vm(2).expect("vm");
++        let _running = processors(&to);
++        let partition = to.partition();
++        stop_time(partition).expect("stop");
++        for (index, state) in saved.iter().enumerate() {
++            load(partition, index as u32, state).expect("load");
++        }
++        assert_eq!(register(partition, 1, TSC_AUX).expect("aux"), [7, 0]);
++        for index in 0..2 {
++            assert_eq!(register(partition, index, TSC).expect("tsc")[0], 1 << 50);
++        }
++        let later = reference + 5_000_000_000;
++        start_time(partition, later).expect("start");
++        assert!(stop_time(partition).expect("stop") >= later);
++        assert!(register(partition, 0, TSC).expect("tsc")[0] > 1 << 50);
++    }
++}
+diff --git a/hypervisor/src/whpx/vcpu.rs b/hypervisor/src/whpx/vcpu.rs
+index 7ee2c76..7cebe62 100644
+--- a/hypervisor/src/whpx/vcpu.rs
++++ b/hypervisor/src/whpx/vcpu.rs
+@@ -18,6 +18,8 @@ use libc::EINVAL;
+ use libc::EIO;
+ use libc::ENOENT;
+ use libc::ENXIO;
++use serde::Deserialize;
++use serde::Serialize;
+ use snapshot::AnySnapshot;
+ use sync::Mutex;
+ use vm_memory::GuestAddress;
+@@ -44,6 +46,13 @@ const WHPX_EXIT_DIRECTION_MMIO_WRITE: u8 = 1;
+ const WHPX_EXIT_DIRECTION_PIO_IN: u8 = 0;
+ const WHPX_EXIT_DIRECTION_PIO_OUT: u8 = 1;
+ 
++/// The state of a processor that only this hypervisor has (Luzarix).
++#[derive(Serialize, Deserialize)]
++struct WhpxVcpuState {
++    interrupts: SerializedWhpxInterruptRegs,
++    saved: saved_state::SavedState,
++}
++
+ /// This is the whpx instruction emulator, useful for deconstructing
+ /// io & memory port instructions. Whpx does not do this automatically.
+ struct SafeInstructionEmulator {
+@@ -1010,18 +1019,23 @@ impl VcpuX86_64 for WhpxVcpu {
+             )
+         })?;
+ 
+-        AnySnapshot::to_any(whpx_interrupt_regs.into_serializable()).map_err(|e| {
++        let state = WhpxVcpuState {
++            interrupts: whpx_interrupt_regs.into_serializable(),
++            saved: saved_state::save(&self.vm_partition, self.index)?,
++        };
++        AnySnapshot::to_any(state).map_err(|e| {
+             error!("failed to serialize interrupt state: {:?}", e);
+             Error::new(EIO)
+         })
+     }
+ 
+     fn set_hypervisor_specific_state(&self, data: AnySnapshot) -> Result<()> {
+-        let whpx_interrupt_regs =
+-            WhpxInterruptRegs::from_serializable(AnySnapshot::from_any(data).map_err(|e| {
+-                error!("failed to serialize interrupt state: {:?}", e);
+-                Error::new(EIO)
+-            })?);
++        let state: WhpxVcpuState = AnySnapshot::from_any(data).map_err(|e| {
++            error!("failed to deserialize interrupt state: {:?}", e);
++            Error::new(EIO)
++        })?;
++        saved_state::load(&self.vm_partition, self.index, &state.saved)?;
++        let whpx_interrupt_regs = WhpxInterruptRegs::from_serializable(state.interrupts);
+         let reg_names = WhpxInterruptRegs::get_register_names();
+         // SAFETY: we have enough space for all the registers & the memory lives for the duration
+         // of the FFI call.
+@@ -1255,13 +1269,11 @@ impl VcpuX86_64 for WhpxVcpu {
+         Err(Error::new(ENOENT))
+     }
+ 
+-    fn restore_timekeeping(&self, host_tsc_reference_moment: u64, tsc_offset: u64) -> Result<()> {
+-        // Set the guest TSC such that it has the same TSC_OFFSET as it did at
+-        // the moment it was snapshotted. This is required for virtio-pvclock
+-        // to function correctly. (virtio-pvclock assumes the offset is fixed,
+-        // and adjusts CLOCK_BOOTTIME accordingly. It also hides the TSC jump
+-        // from CLOCK_MONOTONIC by setting the timebase.)
+-        self.set_tsc_value(host_tsc_reference_moment.wrapping_add(tsc_offset))
++    /// Luzarix: `set_hypervisor_specific_state` has set the counter to its saved value. An offset to
++    /// the counter of the host would move the guest's time forward, and back after a restart of the
++    /// computer.
++    fn restore_timekeeping(&self, _host_tsc_reference_moment: u64, _tsc_offset: u64) -> Result<()> {
++        Ok(())
+     }
+ }
+ 
+diff --git a/hypervisor/src/whpx/vm.rs b/hypervisor/src/whpx/vm.rs
+index c0531d5..c7f33a0 100644
+--- a/hypervisor/src/whpx/vm.rs
++++ b/hypervisor/src/whpx/vm.rs
+@@ -31,7 +31,6 @@ use libc::EEXIST;
+ use libc::EFAULT;
+ use libc::EINVAL;
+ use libc::EIO;
+-use libc::ENODEV;
+ use libc::ENOENT;
+ use libc::ENOSPC;
+ use libc::ENOTSUP;
+@@ -616,8 +615,8 @@ impl Vm for WhpxVm {
+                     );
+                     false
+                 }),
+-            // there is a pvclock like thing already done w/ hyperv, but we can't get the state.
+-            VmCap::PvClock => false,
++            // Luzarix: the time of the partition, which stands still while the VM is suspended.
++            VmCap::PvClock => true,
+             VmCap::Protected => false,
+             // whpx initializes cpuid early during VM creation.
+             VmCap::EarlyInitCpuid => true,
+@@ -814,12 +813,15 @@ impl Vm for WhpxVm {
+         Err(Error::new(ENOTSUP))
+     }
+ 
++    /// Luzarix: stops the time of the partition as well. No processor runs.
+     fn get_pvclock(&self) -> Result<ClockState> {
+-        Err(Error::new(ENODEV))
++        let clock = saved_state::stop_time(&self.vm_partition)?;
++        Ok(ClockState { clock })
+     }
+ 
+-    fn set_pvclock(&self, _state: &ClockState) -> Result<()> {
+-        Err(Error::new(ENODEV))
++    /// Luzarix: the time of the partition goes on from `state`.
++    fn set_pvclock(&self, state: &ClockState) -> Result<()> {
++        saved_state::start_time(&self.vm_partition, state.clock)
+     }
+ 
+     fn add_fd_mapping(
+@@ -980,7 +982,7 @@ mod tests {
+             GuestMemory::new(&[(GuestAddress(0), 0x1000)]).expect("failed to create guest memory");
+         let vm = new_vm(cpu_count, mem);
+         assert!(vm.check_capability(VmCap::DirtyLog));
+-        assert!(!vm.check_capability(VmCap::PvClock));
++        assert!(vm.check_capability(VmCap::PvClock));
+     }
+ 
+     #[test]
+diff --git a/vm_control/src/lib.rs b/vm_control/src/lib.rs
+index 56659e6..16c9d98 100644
+--- a/vm_control/src/lib.rs
++++ b/vm_control/src/lib.rs
+@@ -2724,6 +2724,12 @@ pub fn do_restore(
+ 
+     let snapshot_reader = SnapshotReader::new(restore_path, require_encrypted)?;
+ 
++    // Luzarix: on WHPX this stops the time of the VM, so that all processors get the same time.
++    #[cfg(windows)]
++    if vm.check_capability(VmCap::PvClock) {
++        vm.get_pvclock().context("the time of the VM did not stop")?;
++    }
++
+     // Restore hypervisor's paravirtualized clock.
+     *suspended_pvclock_state = snapshot_reader.read_fragment("pvclock")?;
+ 
+-- 
+2.54.0.windows.1
+

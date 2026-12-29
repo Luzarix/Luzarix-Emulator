@@ -1,0 +1,667 @@
+From 96adcde5a55c14528c5a0eaf7278ea9a0226d44d Mon Sep 17 00:00:00 2001
+From: The Luzarix Authors <noreply@luzarix.invalid>
+Date: Fri, 4 Dec 2026 20:23:09 +0200
+Subject: [PATCH] Luzarix 0012: frame rings share scanouts as D3D11 textures
+ (lfr 1.1)
+
+A frame ring now asks gfxstream (patch luz-shared-frames, looked up in the
+loaded gfxstream_backend.dll) for the GPU it renders on, creates three shared
+D3D11 textures <ring>-t<i> and a shared fence <ring>-f there, and on each
+flush has gfxstream copy the scanout into the texture after the newest one
+and signal the fence. The slot entry names the texture and the fence value
+(lfr 1.1). Pixels are read back only while a consumer without the texture
+bit is registered; otherwise the flush makes no CPU copy at all. Without
+gfxstream, or when it does not render on a GPU, nothing changes.
+
+---
+ Cargo.lock                                   |   1 +
+ devices/src/virtio/gpu/virtio_gpu.rs         |  12 +
+ gpu_display/Cargo.toml                       |  10 +
+ gpu_display/src/gpu_display_ring.rs          | 154 +++++++++--
+ gpu_display/src/gpu_display_ring_textures.rs | 257 +++++++++++++++++++
+ gpu_display/src/lib.rs                       |  30 +++
+ 6 files changed, 447 insertions(+), 17 deletions(-)
+ create mode 100644 gpu_display/src/gpu_display_ring_textures.rs
+
+diff --git a/Cargo.lock b/Cargo.lock
+index 38baa6c..4e3d3c3 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1823,6 +1823,7 @@ dependencies = [
+  "which",
+  "win_util",
+  "winapi",
++ "windows",
+  "zerocopy 0.8.14",
+ ]
+ 
+diff --git a/devices/src/virtio/gpu/virtio_gpu.rs b/devices/src/virtio/gpu/virtio_gpu.rs
+index 949c321..ae3372a 100644
+--- a/devices/src/virtio/gpu/virtio_gpu.rs
++++ b/devices/src/virtio/gpu/virtio_gpu.rs
+@@ -906,6 +906,18 @@ impl VirtioGpu {
+ 
+         for scanout in self.scanouts.values_mut() {
+             if scanout.resource_id == resource_id {
++                // Luzarix: a frame ring takes the frame as a shared GPU texture (gfxstream copies
++                // it on the GPU); pixels only when a consumer still reads them (lfr 1.1).
++                #[cfg(windows)]
++                if let (Some(surface_id), Some(id)) = (scanout.surface_id, resource_id) {
++                    let mut display = self.display.borrow_mut();
++                    if display.copy_to_shared_texture(surface_id, id.get())
++                        && !display.surface_wants_pixels(surface_id)
++                    {
++                        display.flip(surface_id);
++                        continue;
++                    }
++                }
+                 scanout.flush(&self.display, resource, &mut self.rutabaga)?;
+             }
+         }
+diff --git a/gpu_display/Cargo.toml b/gpu_display/Cargo.toml
+index 7a82b64..bd29940 100644
+--- a/gpu_display/Cargo.toml
++++ b/gpu_display/Cargo.toml
+@@ -43,6 +43,16 @@ metrics = { workspace = true }
+ num-traits = "0.2"
+ winapi = "0.3"
+ win_util = { path = "../win_util" }
++# Luzarix: shared D3D11 textures of the frame ring (lfr 1.1).
++windows = { workspace = true, features = [
++    "Win32_Foundation",
++    "Win32_Security",
++    "Win32_System_LibraryLoader",
++    "Win32_Graphics_Direct3D",
++    "Win32_Graphics_Direct3D11",
++    "Win32_Graphics_Dxgi",
++    "Win32_Graphics_Dxgi_Common",
++] }
+ smallvec = "1"
+ sync = { workspace = true }
+ euclid = "0.22"
+diff --git a/gpu_display/src/gpu_display_ring.rs b/gpu_display/src/gpu_display_ring.rs
+index e028ef1..36adf5e 100644
+--- a/gpu_display/src/gpu_display_ring.rs
++++ b/gpu_display/src/gpu_display_ring.rs
+@@ -38,11 +38,16 @@ use winapi::um::profileapi::QueryPerformanceCounter;
+ use winapi::um::profileapi::QueryPerformanceFrequency;
+ use winapi::um::synchapi::OpenEventW;
+ use winapi::um::synchapi::SetEvent;
+-use winapi::um::winnt::LARGE_INTEGER;
+ use winapi::um::winnt::EVENT_MODIFY_STATE;
+ use winapi::um::winnt::HANDLE;
++use winapi::um::winnt::LARGE_INTEGER;
+ use winapi::um::winnt::PAGE_READWRITE;
+ 
++use crate::gpu_display_ring_textures::renderer_adapter_luid;
++use crate::gpu_display_ring_textures::SharedTextures;
++use crate::gpu_display_ring_textures::TextureFrame;
++use crate::gpu_display_ring_textures::DXGI_FORMAT_RGBA8;
++use crate::gpu_display_ring_textures::TEXTURE_COUNT;
+ use crate::DisplayT;
+ use crate::GpuDisplayError;
+ use crate::GpuDisplayFramebuffer;
+@@ -53,7 +58,7 @@ use crate::SysDisplayT;
+ 
+ const MAGIC: u32 = u32::from_le_bytes(*b"LFR1");
+ const MAJOR: u16 = 1;
+-const MINOR: u16 = 0;
++const MINOR: u16 = 1;
+ const HEADER_SIZE: usize = 4096;
+ const SLOT_COUNT: u32 = 3;
+ const MAX_CONSUMERS: usize = 8;
+@@ -86,6 +91,19 @@ const SLOT_WIDTH: usize = 24;
+ const SLOT_HEIGHT: usize = 28;
+ const SLOT_STRIDE: usize = 32;
+ const SLOT_FORMAT: usize = 36;
++// lfr 1.1 (ADR 0017): shared GPU textures.
++const AT_FEATURES: usize = 52;
++const FEATURE_TEXTURES: u32 = 1;
++const AT_TEXTURES: usize = 384;
++const TEX_ADAPTER_LUID: usize = 0;
++const TEX_DXGI_FORMAT: usize = 8;
++const TEX_COUNT: usize = 12;
++const TEX_WIDTH: usize = 16;
++const TEX_HEIGHT: usize = 20;
++const SLOT_TEXTURE: usize = 40;
++const SLOT_FENCE_VALUE: usize = 48;
++const CONSUMER_PID: u64 = 0xffff_ffff;
++const CONSUMER_TEXTURES: u64 = 1 << 32;
+ 
+ fn wide(text: &str) -> Vec<u16> {
+     OsStr::new(text).encode_wide().chain(Some(0)).collect()
+@@ -100,8 +118,15 @@ struct Ring {
+     width: u32,
+     height: u32,
+     pending: Option<u32>,
++    /// The pending slot holds pixels (written through `framebuffer`).
++    pending_pixels: bool,
+     consumers: [Option<(u32, HANDLE)>; MAX_CONSUMERS],
+     qpc_frequency: i64,
++    /// lfr 1.1: created on the first frame gfxstream can copy; `textures_failed` stops retries.
++    textures: Option<SharedTextures>,
++    textures_failed: bool,
++    staged: Option<TextureFrame>,
++    newest_texture: Option<u32>,
+ }
+ 
+ impl Ring {
+@@ -147,12 +172,20 @@ impl Ring {
+             width,
+             height,
+             pending: None,
++            pending_pixels: false,
+             consumers: [None; MAX_CONSUMERS],
+             // SAFETY: QuadPart is the whole value of the union.
+             qpc_frequency: unsafe { *qpc_frequency.QuadPart() }.max(1),
++            textures: None,
++            textures_failed: false,
++            staged: None,
++            newest_texture: None,
+         };
+         if existed && !ring.fits_existing() {
+-            error!("frame ring {}: an older ring of another size is still open", name);
++            error!(
++                "frame ring {}: an older ring of another size is still open",
++                name
++            );
+             return Err(GpuDisplayError::Allocate);
+         }
+         ring.write_header();
+@@ -210,9 +243,64 @@ impl Ring {
+         self.u32_at(AT_WRITER_PID)
+             .store(unsafe { GetCurrentProcessId() }, Ordering::Relaxed);
+         self.u32_at(AT_STATE).store(STATE_OPEN, Ordering::Relaxed);
++        self.u32_at(AT_FEATURES).store(0, Ordering::Relaxed);
+         self.u32_at(AT_MAGIC).store(MAGIC, Ordering::Release);
+     }
+ 
++    /// Announces the shared textures in the header (lfr 1.1).
++    fn announce_textures(&self, luid: u64) {
++        let at = |member| AT_TEXTURES + member;
++        self.u64_at(at(TEX_ADAPTER_LUID))
++            .store(luid, Ordering::Relaxed);
++        self.u32_at(at(TEX_DXGI_FORMAT))
++            .store(DXGI_FORMAT_RGBA8, Ordering::Relaxed);
++        self.u32_at(at(TEX_COUNT))
++            .store(TEXTURE_COUNT, Ordering::Relaxed);
++        self.u32_at(at(TEX_WIDTH))
++            .store(self.width, Ordering::Relaxed);
++        self.u32_at(at(TEX_HEIGHT))
++            .store(self.height, Ordering::Relaxed);
++        self.u32_at(AT_FEATURES)
++            .store(FEATURE_TEXTURES, Ordering::Release);
++    }
++
++    /// Whether the next frame needs pixels: no shared textures, or a pixel consumer is registered.
++    fn wants_pixels(&self) -> bool {
++        self.textures.is_none()
++            || (0..MAX_CONSUMERS).any(|index| {
++                let entry = self
++                    .u64_at(AT_CONSUMERS + index * 8)
++                    .load(Ordering::Acquire);
++                entry & CONSUMER_PID != 0 && entry & CONSUMER_TEXTURES == 0
++            })
++    }
++
++    /// Has gfxstream copy `resource_id` into the next shared texture for the coming publication.
++    fn copy_to_shared(&mut self, resource_id: u32) -> bool {
++        if self.textures.is_none() && !self.textures_failed {
++            let Some(luid) = renderer_adapter_luid() else {
++                self.textures_failed = true;
++                return false;
++            };
++            match SharedTextures::create(&self.name, luid, self.width, self.height) {
++                Ok(textures) => {
++                    self.announce_textures(textures.luid);
++                    self.textures = Some(textures);
++                }
++                Err(e) => {
++                    error!("frame ring {}: no shared textures: {}", self.name, e);
++                    self.textures_failed = true;
++                }
++            }
++        }
++        let newest = self.newest_texture;
++        self.staged = self
++            .textures
++            .as_mut()
++            .and_then(|textures| textures.copy_from(resource_id, newest));
++        self.staged.is_some()
++    }
++
+     fn now_us(&self) -> u64 {
+         let mut counter: LARGE_INTEGER = Default::default();
+         // SAFETY: writes one LARGE_INTEGER.
+@@ -228,7 +316,16 @@ impl Ring {
+ 
+     /// The slot the next frame is written into (never the newest one), marked "being written".
+     fn begin_frame(&mut self) -> (*mut u8, usize) {
+-        let slot = match self.pending {
++        let slot = self.claim_slot();
++        self.pending_pixels = true;
++        // SAFETY: slot `slot` lies inside the mapped view (header + SLOT_COUNT slots).
++        let start = unsafe { self.view.add(HEADER_SIZE + slot as usize * self.slot_size) };
++        (start, self.stride() as usize * self.height as usize)
++    }
++
++    /// The pending slot, claimed (marked "being written") if there is none yet.
++    fn claim_slot(&mut self) -> u32 {
++        match self.pending {
+             Some(slot) => slot,
+             None => {
+                 let slot = if self.u64_at(AT_PUBLISHED).load(Ordering::Relaxed) == 0 {
+@@ -243,20 +340,28 @@ impl Ring {
+                 self.pending = Some(slot);
+                 slot
+             }
+-        };
+-        // SAFETY: slot `slot` lies inside the mapped view (header + SLOT_COUNT slots).
+-        let start = unsafe { self.view.add(HEADER_SIZE + slot as usize * self.slot_size) };
+-        (start, self.stride() as usize * self.height as usize)
++        }
+     }
+ 
+     /// Completes the pending slot: fills its entry, makes it the newest frame, wakes consumers.
+     fn publish(&mut self) {
++        let staged = self.staged.take();
++        if self.pending.is_none() && staged.is_some() {
++            self.claim_slot();
++        }
+         let Some(slot) = self.pending.take() else {
+             return;
+         };
++        let stride = if self.pending_pixels {
++            self.stride()
++        } else {
++            0
++        };
++        self.pending_pixels = false;
+         let frame = self.u64_at(AT_PUBLISHED).load(Ordering::Relaxed) + 1;
+         let entry = |member| Self::slot_entry(slot, member);
+-        self.u64_at(entry(SLOT_FRAME)).store(frame, Ordering::Relaxed);
++        self.u64_at(entry(SLOT_FRAME))
++            .store(frame, Ordering::Relaxed);
+         self.u64_at(entry(SLOT_TIME_US))
+             .store(self.now_us(), Ordering::Relaxed);
+         self.u32_at(entry(SLOT_WIDTH))
+@@ -264,7 +369,16 @@ impl Ring {
+         self.u32_at(entry(SLOT_HEIGHT))
+             .store(self.height, Ordering::Relaxed);
+         self.u32_at(entry(SLOT_STRIDE))
+-            .store(self.stride(), Ordering::Relaxed);
++            .store(stride, Ordering::Relaxed);
++        self.u32_at(entry(SLOT_TEXTURE)).store(
++            staged.map_or(0, |frame| frame.texture + 1),
++            Ordering::Relaxed,
++        );
++        self.u64_at(entry(SLOT_FENCE_VALUE)).store(
++            staged.map_or(0, |frame| frame.fence_value),
++            Ordering::Relaxed,
++        );
++        self.newest_texture = staged.map(|frame| frame.texture);
+         self.u32_at(entry(SLOT_FORMAT))
+             .store(FORMAT_XB24, Ordering::Relaxed);
+         self.u64_at(entry(SLOT_SEQ)).fetch_add(1, Ordering::Release);
+@@ -277,7 +391,8 @@ impl Ring {
+     fn wake_consumers(&mut self) {
+         for index in 0..MAX_CONSUMERS {
+             let at = AT_CONSUMERS + index * 8;
+-            let pid = (self.u64_at(at).load(Ordering::Acquire) & 0xffff_ffff) as u32;
++            let value = self.u64_at(at).load(Ordering::Acquire);
++            let pid = (value & CONSUMER_PID) as u32;
+             if let Some((cached, handle)) = self.consumers[index] {
+                 if cached == pid {
+                     // SAFETY: `handle` is an event handle we opened and still own.
+@@ -295,12 +410,9 @@ impl Ring {
+             // SAFETY: the name is a NUL-terminated UTF-16 string.
+             let handle = unsafe { OpenEventW(EVENT_MODIFY_STATE, FALSE, name.as_ptr()) };
+             if handle.is_null() {
+-                let _ = self.u64_at(at).compare_exchange(
+-                    pid as u64,
+-                    0,
+-                    Ordering::AcqRel,
+-                    Ordering::Relaxed,
+-                );
++                let _ =
++                    self.u64_at(at)
++                        .compare_exchange(value, 0, Ordering::AcqRel, Ordering::Relaxed);
+                 continue;
+             }
+             // SAFETY: `handle` was just opened with EVENT_MODIFY_STATE.
+@@ -343,6 +455,14 @@ impl GpuDisplaySurface for RingSurface {
+     fn flip(&mut self) {
+         self.ring.publish();
+     }
++
++    fn copy_to_shared_texture(&mut self, resource_id: u32) -> bool {
++        self.ring.copy_to_shared(resource_id)
++    }
++
++    fn wants_pixels(&self) -> bool {
++        self.ring.wants_pixels()
++    }
+ }
+ 
+ /// The frame ring display: one ring per scanout, named `<base>-<scanout>`.
+diff --git a/gpu_display/src/gpu_display_ring_textures.rs b/gpu_display/src/gpu_display_ring_textures.rs
+new file mode 100644
+index 0000000..44bc237
+--- /dev/null
++++ b/gpu_display/src/gpu_display_ring_textures.rs
+@@ -0,0 +1,257 @@
++// Copyright 2026 The Luzarix Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++//! Luzarix: the shared D3D11 textures of a frame ring (`lfr` 1.1, ADR 0017 of the Luzarix
++//! Emulator). gfxstream copies each scanout into one of them on the GPU that rendered it and
++//! signals the ring's shared fence; consumers open them by name. No pixel goes through the CPU.
++//!
++//! gfxstream's entry points are looked up in the loaded `gfxstream_backend.dll`: without it, or
++//! before it renders on a GPU, the ring keeps publishing pixels only.
++
++use std::ffi::c_void;
++use std::sync::OnceLock;
++
++use base::error;
++use base::info;
++use windows::core::Interface;
++use windows::core::HSTRING;
++use windows::core::PCSTR;
++use windows::Win32::Foundation::CloseHandle;
++use windows::Win32::Foundation::GENERIC_ALL;
++use windows::Win32::Foundation::HANDLE;
++use windows::Win32::Foundation::HMODULE;
++use windows::Win32::Foundation::LUID;
++use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
++use windows::Win32::Graphics::Direct3D11::D3D11CreateDevice;
++use windows::Win32::Graphics::Direct3D11::ID3D11Device;
++use windows::Win32::Graphics::Direct3D11::ID3D11Device5;
++use windows::Win32::Graphics::Direct3D11::ID3D11Fence;
++use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
++use windows::Win32::Graphics::Direct3D11::D3D11_BIND_RENDER_TARGET;
++use windows::Win32::Graphics::Direct3D11::D3D11_BIND_SHADER_RESOURCE;
++use windows::Win32::Graphics::Direct3D11::D3D11_CREATE_DEVICE_FLAG;
++use windows::Win32::Graphics::Direct3D11::D3D11_FENCE_FLAG_SHARED;
++use windows::Win32::Graphics::Direct3D11::D3D11_RESOURCE_MISC_SHARED;
++use windows::Win32::Graphics::Direct3D11::D3D11_RESOURCE_MISC_SHARED_NTHANDLE;
++use windows::Win32::Graphics::Direct3D11::D3D11_SDK_VERSION;
++use windows::Win32::Graphics::Direct3D11::D3D11_TEXTURE2D_DESC;
++use windows::Win32::Graphics::Direct3D11::D3D11_USAGE_DEFAULT;
++use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM;
++use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
++use windows::Win32::Graphics::Dxgi::CreateDXGIFactory1;
++use windows::Win32::Graphics::Dxgi::IDXGIAdapter;
++use windows::Win32::Graphics::Dxgi::IDXGIFactory4;
++use windows::Win32::Graphics::Dxgi::IDXGIResource1;
++use windows::Win32::Graphics::Dxgi::DXGI_SHARED_RESOURCE_READ;
++use windows::Win32::Graphics::Dxgi::DXGI_SHARED_RESOURCE_WRITE;
++use windows::Win32::System::LibraryLoader::GetModuleHandleW;
++use windows::Win32::System::LibraryLoader::GetProcAddress;
++
++/// Textures per ring: the writer never reuses the newest one, readers get two frame periods.
++pub const TEXTURE_COUNT: u32 = 3;
++/// `DXGI_FORMAT_R8G8B8A8_UNORM`, as named in the ring header.
++pub const DXGI_FORMAT_RGBA8: u32 = 28;
++
++type AdapterLuidFn = unsafe extern "C" fn(luid: *mut u64) -> i32;
++type CopyToSharedFn = unsafe extern "C" fn(
++    res_handle: u32,
++    texture: *mut c_void,
++    width: u32,
++    height: u32,
++    fence: *mut c_void,
++    value: u64,
++) -> i32;
++type ReleaseSharedFn = unsafe extern "C" fn(handle: *mut c_void);
++
++/// The Luzarix entry points of gfxstream (`stream_renderer_luz_*`).
++struct Gfxstream {
++    adapter_luid: AdapterLuidFn,
++    copy_to_shared: CopyToSharedFn,
++    release_shared: ReleaseSharedFn,
++}
++
++fn gfxstream() -> Option<&'static Gfxstream> {
++    static GFXSTREAM: OnceLock<Option<Gfxstream>> = OnceLock::new();
++    GFXSTREAM
++        .get_or_init(|| {
++            // SAFETY: looks up a module this process already loaded; no reference is kept.
++            let module =
++                unsafe { GetModuleHandleW(&HSTRING::from("gfxstream_backend.dll")) }.ok()?;
++            let symbol = |name: &[u8]| {
++                // SAFETY: `name` is NUL-terminated; the module stays loaded for the process.
++                unsafe { GetProcAddress(module, PCSTR(name.as_ptr())) }
++            };
++            let adapter_luid = symbol(b"stream_renderer_luz_adapter_luid\0")?;
++            let copy_to_shared = symbol(b"stream_renderer_luz_copy_to_shared\0")?;
++            let release_shared = symbol(b"stream_renderer_luz_release_shared\0")?;
++            // SAFETY: the exported functions have exactly these signatures (gfxstream patch
++            // `luz-shared-frames`).
++            unsafe {
++                Some(Gfxstream {
++                    adapter_luid: std::mem::transmute::<_, AdapterLuidFn>(adapter_luid),
++                    copy_to_shared: std::mem::transmute::<_, CopyToSharedFn>(copy_to_shared),
++                    release_shared: std::mem::transmute::<_, ReleaseSharedFn>(release_shared),
++                })
++            }
++        })
++        .as_ref()
++}
++
++/// The GPU gfxstream renders on, when it supports shared frames.
++pub fn renderer_adapter_luid() -> Option<u64> {
++    let gfxstream = gfxstream()?;
++    let mut luid = 0u64;
++    // SAFETY: writes one u64.
++    (unsafe { (gfxstream.adapter_luid)(&mut luid) } == 0).then_some(luid)
++}
++
++/// The texture a frame was copied into and the fence value at which the copy is complete.
++#[derive(Clone, Copy, Debug)]
++pub struct TextureFrame {
++    pub texture: u32,
++    pub fence_value: u64,
++}
++
++/// The shared textures and the fence of one ring.
++pub struct SharedTextures {
++    pub luid: u64,
++    width: u32,
++    height: u32,
++    _device: ID3D11Device5,
++    textures: Vec<(ID3D11Texture2D, HANDLE)>,
++    fence: (ID3D11Fence, HANDLE),
++    next: u32,
++    value: u64,
++}
++
++impl SharedTextures {
++    /// Creates `TEXTURE_COUNT` textures `<ring>-t<i>` and the fence `<ring>-f` on adapter `luid`.
++    pub fn create(ring: &str, luid: u64, width: u32, height: u32) -> windows::core::Result<Self> {
++        // SAFETY: plain COM calls; every out pointer refers to a local that outlives the call.
++        unsafe {
++            let factory: IDXGIFactory4 = CreateDXGIFactory1()?;
++            let adapter: IDXGIAdapter = factory.EnumAdapterByLuid(LUID {
++                LowPart: luid as u32,
++                HighPart: (luid >> 32) as i32,
++            })?;
++            let mut device: Option<ID3D11Device> = None;
++            D3D11CreateDevice(
++                &adapter,
++                D3D_DRIVER_TYPE_UNKNOWN,
++                HMODULE::default(),
++                D3D11_CREATE_DEVICE_FLAG(0),
++                None,
++                D3D11_SDK_VERSION,
++                Some(&mut device),
++                None,
++                None,
++            )?;
++            let device: ID3D11Device5 = device.ok_or_else(windows::core::Error::empty)?.cast()?;
++            let desc = D3D11_TEXTURE2D_DESC {
++                Width: width,
++                Height: height,
++                MipLevels: 1,
++                ArraySize: 1,
++                Format: DXGI_FORMAT_R8G8B8A8_UNORM,
++                SampleDesc: DXGI_SAMPLE_DESC {
++                    Count: 1,
++                    Quality: 0,
++                },
++                Usage: D3D11_USAGE_DEFAULT,
++                BindFlags: (D3D11_BIND_SHADER_RESOURCE.0 | D3D11_BIND_RENDER_TARGET.0) as u32,
++                CPUAccessFlags: 0,
++                MiscFlags: (D3D11_RESOURCE_MISC_SHARED_NTHANDLE.0 | D3D11_RESOURCE_MISC_SHARED.0)
++                    as u32,
++            };
++            let mut textures = Vec::new();
++            for index in 0..TEXTURE_COUNT {
++                let mut texture: Option<ID3D11Texture2D> = None;
++                device.CreateTexture2D(&desc, None, Some(&mut texture))?;
++                let texture = texture.ok_or_else(windows::core::Error::empty)?;
++                let handle = texture.cast::<IDXGIResource1>()?.CreateSharedHandle(
++                    None,
++                    DXGI_SHARED_RESOURCE_READ.0 | DXGI_SHARED_RESOURCE_WRITE.0,
++                    &HSTRING::from(format!("{ring}-t{index}")),
++                )?;
++                textures.push((texture, handle));
++            }
++            let mut fence: Option<ID3D11Fence> = None;
++            device.CreateFence(0, D3D11_FENCE_FLAG_SHARED, &mut fence)?;
++            let fence = fence.ok_or_else(windows::core::Error::empty)?;
++            let fence_handle = fence.CreateSharedHandle(
++                None,
++                GENERIC_ALL.0,
++                &HSTRING::from(format!("{ring}-f")),
++            )?;
++            info!(
++                "frame ring {}: {} shared textures {}x{} on adapter {:#x}",
++                ring, TEXTURE_COUNT, width, height, luid
++            );
++            Ok(SharedTextures {
++                luid,
++                width,
++                height,
++                _device: device,
++                textures,
++                fence: (fence, fence_handle),
++                next: 0,
++                value: 0,
++            })
++        }
++    }
++
++    /// Has gfxstream copy resource `resource_id` into the texture after `newest` (never the
++    /// newest one) and signal the fence; None when the copy could not be queued.
++    pub fn copy_from(&mut self, resource_id: u32, newest: Option<u32>) -> Option<TextureFrame> {
++        let gfxstream = gfxstream()?;
++        let mut texture = self.next % TEXTURE_COUNT;
++        if Some(texture) == newest {
++            texture = (texture + 1) % TEXTURE_COUNT;
++        }
++        let value = self.value + 1;
++        // SAFETY: the handles are ours and stay open until gfxstream forgets them (Drop).
++        let result = unsafe {
++            (gfxstream.copy_to_shared)(
++                resource_id,
++                self.textures[texture as usize].1 .0,
++                self.width,
++                self.height,
++                self.fence.1 .0,
++                value,
++            )
++        };
++        if result != 0 {
++            return None;
++        }
++        self.value = value;
++        self.next = texture + 1;
++        Some(TextureFrame {
++            texture,
++            fence_value: value,
++        })
++    }
++}
++
++impl Drop for SharedTextures {
++    fn drop(&mut self) {
++        let release = gfxstream().map(|gfxstream| gfxstream.release_shared);
++        let handles = self
++            .textures
++            .iter()
++            .map(|(_, handle)| *handle)
++            .chain(Some(self.fence.1));
++        for handle in handles {
++            // SAFETY: gfxstream drops its import of the handle (waiting for pending copies)
++            // before we close it; the handle is ours.
++            unsafe {
++                if let Some(release) = release {
++                    release(handle.0);
++                }
++                if CloseHandle(handle).is_err() {
++                    error!("frame ring: closing a shared handle failed");
++                }
++            }
++        }
++    }
++}
+diff --git a/gpu_display/src/lib.rs b/gpu_display/src/lib.rs
+index 07ede26..c987689 100644
+--- a/gpu_display/src/lib.rs
++++ b/gpu_display/src/lib.rs
+@@ -35,6 +35,8 @@ mod gpu_display_android;
+ mod gpu_display_android_stub;
+ #[cfg(windows)]
+ mod gpu_display_ring;
++#[cfg(windows)]
++mod gpu_display_ring_textures;
+ mod gpu_display_stub;
+ #[cfg(windows)]
+ mod gpu_display_win;
+@@ -237,6 +239,17 @@ trait GpuDisplaySurface {
+         // no-op
+     }
+ 
++    /// Luzarix: has the renderer copy resource `resource_id` into the surface's next shared GPU
++    /// texture for the coming `flip` (frame ring `lfr` 1.1); false when the surface has none.
++    fn copy_to_shared_texture(&mut self, _resource_id: u32) -> bool {
++        false
++    }
++
++    /// Luzarix: whether the coming `flip` needs the frame's pixels in the framebuffer.
++    fn wants_pixels(&self) -> bool {
++        true
++    }
++
+     /// Puts the specified import_id on the screen.
+     fn flip_to(
+         &mut self,
+@@ -664,6 +677,23 @@ impl GpuDisplay {
+         self.inner.needs_frame_copies()
+     }
+ 
++    /// Luzarix: copies resource `resource_id` into the surface's next shared GPU texture for the
++    /// coming `flip`; false when the surface has no shared textures.
++    pub fn copy_to_shared_texture(&mut self, surface_id: u32, resource_id: u32) -> bool {
++        self.surfaces
++            .get_mut(&surface_id)
++            .map(|s| s.copy_to_shared_texture(resource_id))
++            .unwrap_or(false)
++    }
++
++    /// Luzarix: whether the coming `flip` of the surface needs the frame's pixels.
++    pub fn surface_wants_pixels(&self, surface_id: u32) -> bool {
++        self.surfaces
++            .get(&surface_id)
++            .map(|s| s.wants_pixels())
++            .unwrap_or(true)
++    }
++
+     /// Changes the visible contents of the identified surface to the contents of the framebuffer
+     /// last returned by `framebuffer_memory` for this surface.
+     pub fn flip(&mut self, surface_id: u32) {
+-- 
+2.54.0.windows.1
+

@@ -1,0 +1,45 @@
+---
+source: bins/luzctl/src/render_proxies.rs
+expression: "out.join(\"\\n\\n---\\n\\n\")"
+---
+NAME  ADDRESS                        EXIT  DEVICES  ID                                    CHECK
+DE 1  socks5://user@192.0.2.10:1080  -     2        6f1c2a7e-3b9d-4e15-9a0c-2d4b8e7f1a35  not checked
+-     http://[2001:db8::1]:3128      -     0        0b7d9f20-55aa-4c1e-8a77-1f2e3d4c5b6a  its password was sealed on another computer
+
+---
+
+no proxies: `luzctl proxies add <url>` or `luzctl proxies import <file>`
+
+---
+
+id             6f1c2a7e-3b9d-4e15-9a0c-2d4b8e7f1a35
+name           DE 1
+address        socks5://user@192.0.2.10:1080
+password       yes
+rotation link  yes
+devices        2
+
+---
+
+check         works, 85 ms
+exit address  198.51.100.7 DE
+UDP           no: QUIC and calls of apps do not work
+
+---
+
+check         works
+exit address  198.51.100.7 Berlin, DE
+              changes by itself, once after 5 min
+network       AS64500 Example Networks
+time zone     Europe/Berlin
+system        Windows, not Android
+UDP           yes
+
+---
+
+check  does not work: the proxy refused the user name or the password
+
+---
+
+added 1
+line 3: it is in the list already

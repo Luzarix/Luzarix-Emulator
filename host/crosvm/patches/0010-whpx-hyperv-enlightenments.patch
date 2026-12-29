@@ -1,0 +1,339 @@
+From 3872a0411e3f05c8646cdac771e7920d5f3b814c Mon Sep 17 00:00:00 2001
+From: The Luzarix Authors <noreply@luzarix.invalid>
+Date: Thu, 3 Dec 2026 03:38:33 +0200
+Subject: [PATCH] Luzarix 0010: Hyper-V enlightenments on WHPX (synthetic
+ processor features)
+
+The partition gets the synthetic processor features the host offers: hypercall
+page, VP index, reference counter and TSC page, SynIC, direct synthetic timers,
+frequency MSRs, hypercalls for TLB flush and cluster IPIs, enlightened APIC.
+WHPX then answers CPUID 0x40000000-0x40000006 itself; crosvm only adds
+HV_ACCESS_TSC_INVARIANT to the features leaf on exit (it accepts the TSC
+invariant control MSR; without the bit Linux marks the TSC unstable).
+Only with the hypervisor's local APIC. LUZ_WHPX_ENLIGHTENMENTS=0, or a host
+without the capability, keeps crosvm's own minimal Hyper-V leaves.
+
+---
+ hypervisor/src/whpx/vcpu.rs                   |   8 +-
+ hypervisor/src/whpx/vm.rs                     | 165 +++++++++++++++---
+ hypervisor/src/whpx/whpx_sys.rs               |   3 +
+ .../src/whpx/whpx_sys/synthetic_features.rs   |  59 +++++++
+ 4 files changed, 209 insertions(+), 26 deletions(-)
+ create mode 100644 hypervisor/src/whpx/whpx_sys/synthetic_features.rs
+
+diff --git a/hypervisor/src/whpx/vcpu.rs b/hypervisor/src/whpx/vcpu.rs
+index 9931e5e..5a5a6b7 100644
+--- a/hypervisor/src/whpx/vcpu.rs
++++ b/hypervisor/src/whpx/vcpu.rs
+@@ -655,7 +655,7 @@ impl Vcpu for WhpxVcpu {
+             }
+             WHV_RUN_VP_EXIT_REASON_WHvRunVpExitReasonX64Cpuid => {
+                 // Safe because we know this was a CPUID exit.
+-                let entry = unsafe {
++                let mut entry = unsafe {
+                     CpuIdEntry {
+                         function: self.last_exit_context.__bindgen_anon_1.CpuidAccess.Rax as u32,
+                         index: self.last_exit_context.__bindgen_anon_1.CpuidAccess.Rcx as u32,
+@@ -684,6 +684,12 @@ impl Vcpu for WhpxVcpu {
+                         },
+                     }
+                 };
++                // Only exits with the Hyper-V enlightenments on (vm.rs): WHPX does not grant
++                // AccessTscInvariantControls; crosvm accepts HV_X64_MSR_TSC_INVARIANT_CONTROL
++                // (handle_msr_write), and without the bit Linux marks the TSC unstable.
++                if entry.function == HYPERV_CPUID_FEATURES {
++                    entry.cpuid.eax |= HV_ACCESS_TSC_INVARIANT;
++                }
+                 Ok(VcpuExit::Cpuid { entry })
+             }
+             WHV_RUN_VP_EXIT_REASON_WHvRunVpExitReasonException => Ok(VcpuExit::Exception),
+diff --git a/hypervisor/src/whpx/vm.rs b/hypervisor/src/whpx/vm.rs
+index 6cc3d9b..69d6cc9 100644
+--- a/hypervisor/src/whpx/vm.rs
++++ b/hypervisor/src/whpx/vm.rs
+@@ -16,6 +16,7 @@ use std::sync::RwLock;
+ use base::error;
+ use base::info;
+ use base::pagesize;
++use base::warn;
+ use base::AsRawDescriptor;
+ use base::Error;
+ use base::Event;
+@@ -81,6 +82,68 @@ pub struct WhpxVm {
+     ioevents: RwLock<FnvHashMap<IoEventAddress, Event>>,
+ }
+ 
++/// Hyper-V enlightenments a Luzarix guest uses when WHPX offers them.
++const WANTED_SYNTHETIC_FEATURES: u64 = WHV_SYNTHETIC_HYPERVISOR_PRESENT
++    | WHV_SYNTHETIC_HV1
++    | WHV_SYNTHETIC_ACCESS_VP_RUNTIME_REG
++    | WHV_SYNTHETIC_ACCESS_PARTITION_REFERENCE_COUNTER
++    | WHV_SYNTHETIC_ACCESS_SYNIC_REGS
++    | WHV_SYNTHETIC_ACCESS_SYNTHETIC_TIMER_REGS
++    | WHV_SYNTHETIC_ACCESS_INTR_CTRL_REGS
++    | WHV_SYNTHETIC_ACCESS_HYPERCALL_REGS
++    | WHV_SYNTHETIC_ACCESS_VP_INDEX
++    | WHV_SYNTHETIC_ACCESS_PARTITION_REFERENCE_TSC
++    | WHV_SYNTHETIC_ACCESS_FREQUENCY_REGS
++    | WHV_SYNTHETIC_FAST_HYPERCALL_OUTPUT
++    | WHV_SYNTHETIC_DIRECT_SYNTHETIC_TIMERS
++    | WHV_SYNTHETIC_EXTENDED_PROCESSOR_MASKS
++    | WHV_SYNTHETIC_TB_FLUSH_HYPERCALLS
++    | WHV_SYNTHETIC_SYNTHETIC_CLUSTER_IPI;
++
++/// Linux accepts Hyper-V as its platform only with the hypercall and VP index MSRs.
++const REQUIRED_SYNTHETIC_FEATURES: u64 = WHV_SYNTHETIC_HYPERVISOR_PRESENT
++    | WHV_SYNTHETIC_HV1
++    | WHV_SYNTHETIC_ACCESS_HYPERCALL_REGS
++    | WHV_SYNTHETIC_ACCESS_VP_INDEX;
++
++/// The synthetic processor features for a new partition: what the host offers of
++/// `WANTED_SYNTHETIC_FEATURES`, or 0 (crosvm's own minimal Hyper-V leaves) when the host lacks
++/// them (before Windows 10 2004) or `LUZ_WHPX_ENLIGHTENMENTS=0` turns them off.
++fn synthetic_processor_features() -> u64 {
++    if std::env::var("LUZ_WHPX_ENLIGHTENMENTS").is_ok_and(|v| v == "0") {
++        info!("WHPX Hyper-V enlightenments turned off by LUZ_WHPX_ENLIGHTENMENTS=0");
++        return 0;
++    }
++    let mut banks = WhvSyntheticProcessorFeaturesBanks::default();
++    let mut written_size = 0u32;
++    // safe because the buffer is a local of the size we pass.
++    let res = check_whpx!(unsafe {
++        WHvGetCapability(
++            WHV_CAPABILITY_CODE_SYNTHETIC_PROCESSOR_FEATURES_BANKS,
++            &mut banks as *mut _ as *mut c_void,
++            std::mem::size_of::<WhvSyntheticProcessorFeaturesBanks>() as UINT32,
++            &mut written_size,
++        )
++    });
++    if let Err(e) = res {
++        info!("WHPX offers no Hyper-V enlightenments: {e}");
++        return 0;
++    }
++    let features = if banks.banks_count >= 1 {
++        banks.bank0 & WANTED_SYNTHETIC_FEATURES
++    } else {
++        0
++    };
++    if features & REQUIRED_SYNTHETIC_FEATURES != REQUIRED_SYNTHETIC_FEATURES {
++        info!(
++            "WHPX Hyper-V enlightenments not used: host offers {:#x}",
++            banks.bank0
++        );
++        return 0;
++    }
++    features
++}
++
+ impl WhpxVm {
+     pub fn new(
+         whpx: &Whpx,
+@@ -104,6 +167,38 @@ impl WhpxVm {
+         })
+         .map_err(WhpxError::SetProcessorCount)?;
+ 
++        // Hyper-V enlightenments (Luzarix): WHPX itself provides the synthetic MSRs (hypercall
++        // page, reference TSC page, SynIC, synthetic timers) and CPUID leaves 0x40000000 -
++        // 0x40000006. SynIC and the timers need the hypervisor's local APIC.
++        let mut enlightenments = if apic_emulation {
++            synthetic_processor_features()
++        } else {
++            0
++        };
++        if enlightenments != 0 {
++            let banks = WhvSyntheticProcessorFeaturesBanks {
++                banks_count: 1,
++                reserved0: 0,
++                bank0: enlightenments,
++            };
++            // safe because we own this partition, and the banks are allocated on the stack.
++            let res = check_whpx!(unsafe {
++                WHvSetPartitionProperty(
++                    partition.partition,
++                    WHV_PARTITION_PROPERTY_CODE_SYNTHETIC_PROCESSOR_FEATURES_BANKS,
++                    &banks as *const _ as *const c_void,
++                    std::mem::size_of::<WhvSyntheticProcessorFeaturesBanks>() as UINT32,
++                )
++            });
++            match res {
++                Ok(()) => info!("WHPX Hyper-V enlightenments: {:#x}", enlightenments),
++                Err(e) => {
++                    warn!("WHPX Hyper-V enlightenments {enlightenments:#x} refused: {e}");
++                    enlightenments = 0;
++                }
++            }
++        }
++
+         // Pre-set any cpuid results in cpuid.
+         let mut cpuid_results: Vec<WHV_X64_CPUID_RESULT> = cpuid
+             .cpu_id_entries
+@@ -111,30 +206,34 @@ impl WhpxVm {
+             .map(WHV_X64_CPUID_RESULT::from)
+             .collect();
+ 
+-        // Leaf HYPERV_CPUID_VENDOR_AND_MAX_FUNCTIONS tells linux that it's running under Hyper-V.
+-        cpuid_results.push(WHV_X64_CPUID_RESULT {
+-            Function: HYPERV_CPUID_VENDOR_AND_MAX_FUNCTIONS,
+-            Reserved: [0u32; 3],
+-            // HYPERV_CPUID_MIN is the minimum leaf that we need to support returning to the guest
+-            Eax: HYPERV_CPUID_MIN,
+-            Ebx: u32::from_le_bytes([b'M', b'i', b'c', b'r']),
+-            Ecx: u32::from_le_bytes([b'o', b's', b'o', b'f']),
+-            Edx: u32::from_le_bytes([b't', b' ', b'H', b'v']),
+-        });
+-
+-        // HYPERV_CPUID_FEATURES leaf tells linux which Hyper-V features we support
+-        cpuid_results.push(WHV_X64_CPUID_RESULT {
+-            Function: HYPERV_CPUID_FEATURES,
+-            Reserved: [0u32; 3],
+-            // We only support frequency MSRs and the HV_ACCESS_TSC_INVARIANT feature, which means
+-            // TSC scaling/offseting is handled in hardware, not the guest.
+-            Eax: HV_ACCESS_FREQUENCY_MSRS
+-                | HV_ACCESS_TSC_INVARIANT
+-                | HV_MSR_REFERENCE_TSC_AVAILABLE,
+-            Ebx: 0,
+-            Edx: HV_FEATURE_FREQUENCY_MSRS_AVAILABLE,
+-            Ecx: 0,
+-        });
++        if enlightenments == 0 {
++            // Leaf HYPERV_CPUID_VENDOR_AND_MAX_FUNCTIONS tells linux that it's running under
++            // Hyper-V.
++            cpuid_results.push(WHV_X64_CPUID_RESULT {
++                Function: HYPERV_CPUID_VENDOR_AND_MAX_FUNCTIONS,
++                Reserved: [0u32; 3],
++                // HYPERV_CPUID_MIN is the minimum leaf that we need to support returning to the
++                // guest
++                Eax: HYPERV_CPUID_MIN,
++                Ebx: u32::from_le_bytes([b'M', b'i', b'c', b'r']),
++                Ecx: u32::from_le_bytes([b'o', b's', b'o', b'f']),
++                Edx: u32::from_le_bytes([b't', b' ', b'H', b'v']),
++            });
++
++            // HYPERV_CPUID_FEATURES leaf tells linux which Hyper-V features we support
++            cpuid_results.push(WHV_X64_CPUID_RESULT {
++                Function: HYPERV_CPUID_FEATURES,
++                Reserved: [0u32; 3],
++                // We only support frequency MSRs and the HV_ACCESS_TSC_INVARIANT feature, which
++                // means TSC scaling/offseting is handled in hardware, not the guest.
++                Eax: HV_ACCESS_FREQUENCY_MSRS
++                    | HV_ACCESS_TSC_INVARIANT
++                    | HV_MSR_REFERENCE_TSC_AVAILABLE,
++                Ebx: 0,
++                Edx: HV_FEATURE_FREQUENCY_MSRS_AVAILABLE,
++                Ecx: 0,
++            });
++        }
+ 
+         // safe because we own this partition, and the cpuid_results vec is local to this function.
+         check_whpx!(unsafe {
+@@ -150,7 +249,11 @@ impl WhpxVm {
+         // Setup exiting for cpuid leaves that we want crosvm to adjust, but that we can't pre-set.
+         // We can't pre-set leaves that rely on irqchip information, and we cannot pre-set leaves
+         // that return different results per-cpu.
+-        let exit_list: Vec<u32> = vec![0x1, 0x4, 0xB, 0x1F, 0x15];
++        let mut exit_list: Vec<u32> = vec![0x1, 0x4, 0xB, 0x1F, 0x15];
++        if enlightenments != 0 {
++            // WHPX's features leaf gets HV_ACCESS_TSC_INVARIANT added on exit (see vcpu.rs).
++            exit_list.push(HYPERV_CPUID_FEATURES);
++        }
+         // safe because we own this partition, and the exit_list vec local to this function.
+         check_whpx!(unsafe {
+             WHvSetPartitionProperty(
+@@ -807,6 +910,18 @@ mod tests {
+         new_vm(cpu_count, mem);
+     }
+ 
++    #[test]
++    fn synthetic_features_are_wanted_and_complete() {
++        if !Whpx::is_enabled() {
++            return;
++        }
++        let features = synthetic_processor_features();
++        assert_eq!(features & !WANTED_SYNTHETIC_FEATURES, 0);
++        assert!(
++            features == 0 || features & REQUIRED_SYNTHETIC_FEATURES == REQUIRED_SYNTHETIC_FEATURES
++        );
++    }
++
+     #[test]
+     fn create_vcpu() {
+         if !Whpx::is_enabled() {
+diff --git a/hypervisor/src/whpx/whpx_sys.rs b/hypervisor/src/whpx/whpx_sys.rs
+index 4335300..d13ac2a 100644
+--- a/hypervisor/src/whpx/whpx_sys.rs
++++ b/hypervisor/src/whpx/whpx_sys.rs
+@@ -15,3 +15,6 @@ pub use bindings::*;
+ 
+ pub mod hyperv_tlfs;
+ pub use hyperv_tlfs::*;
++
++pub mod synthetic_features;
++pub use synthetic_features::*;
+diff --git a/hypervisor/src/whpx/whpx_sys/synthetic_features.rs b/hypervisor/src/whpx/whpx_sys/synthetic_features.rs
+new file mode 100644
+index 0000000..6f9326a
+--- /dev/null
++++ b/hypervisor/src/whpx/whpx_sys/synthetic_features.rs
+@@ -0,0 +1,59 @@
++// Copyright 2026 The Luzarix Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++//! Synthetic processor features of a WHPX partition (Hyper-V enlightenments for the guest).
++//!
++//! The pre-generated `bindings.rs` comes from a header without them; the values follow
++//! `WinHvPlatformDefs.h` of the Windows SDK 10.0.26100 (`WHV_SYNTHETIC_PROCESSOR_FEATURES`,
++//! available since Windows 10 2004).
++
++use super::bindings::WHV_CAPABILITY_CODE;
++use super::bindings::WHV_PARTITION_PROPERTY_CODE;
++
++pub const WHV_CAPABILITY_CODE_SYNTHETIC_PROCESSOR_FEATURES_BANKS: WHV_CAPABILITY_CODE = 0x1008;
++pub const WHV_PARTITION_PROPERTY_CODE_SYNTHETIC_PROCESSOR_FEATURES_BANKS:
++    WHV_PARTITION_PROPERTY_CODE = 0x100C;
++
++/// `WHV_SYNTHETIC_PROCESSOR_FEATURES_BANKS` with its single bank.
++#[repr(C)]
++#[derive(Debug, Default, Copy, Clone)]
++pub struct WhvSyntheticProcessorFeaturesBanks {
++    pub banks_count: u32,
++    pub reserved0: u32,
++    pub bank0: u64,
++}
++
++// Bits of bank 0.
++/// CPUID leaves 0x40000000 and 0x40000001 report a hypervisor.
++pub const WHV_SYNTHETIC_HYPERVISOR_PRESENT: u64 = 1 << 0;
++/// CPUID leaves 0x40000000 - 0x40000006 of the Hv#1 interface.
++pub const WHV_SYNTHETIC_HV1: u64 = 1 << 1;
++/// HV_X64_MSR_VP_RUNTIME.
++pub const WHV_SYNTHETIC_ACCESS_VP_RUNTIME_REG: u64 = 1 << 2;
++/// HV_X64_MSR_TIME_REF_COUNT.
++pub const WHV_SYNTHETIC_ACCESS_PARTITION_REFERENCE_COUNTER: u64 = 1 << 3;
++/// SynIC registers (SCONTROL ... EOM, SINT0 - SINT15).
++pub const WHV_SYNTHETIC_ACCESS_SYNIC_REGS: u64 = 1 << 4;
++/// Synthetic timers (STIMER0_CONFIG ... STIMER3_COUNT).
++pub const WHV_SYNTHETIC_ACCESS_SYNTHETIC_TIMER_REGS: u64 = 1 << 5;
++/// APIC MSRs (EOI, ICR, TPR) and the VP assist page.
++pub const WHV_SYNTHETIC_ACCESS_INTR_CTRL_REGS: u64 = 1 << 6;
++/// HV_X64_MSR_GUEST_OS_ID and HV_X64_MSR_HYPERCALL.
++pub const WHV_SYNTHETIC_ACCESS_HYPERCALL_REGS: u64 = 1 << 7;
++/// HV_X64_MSR_VP_INDEX.
++pub const WHV_SYNTHETIC_ACCESS_VP_INDEX: u64 = 1 << 8;
++/// HV_X64_MSR_REFERENCE_TSC (the reference TSC page).
++pub const WHV_SYNTHETIC_ACCESS_PARTITION_REFERENCE_TSC: u64 = 1 << 9;
++/// HV_X64_MSR_TSC_FREQUENCY and HV_X64_MSR_APIC_FREQUENCY.
++pub const WHV_SYNTHETIC_ACCESS_FREQUENCY_REGS: u64 = 1 << 11;
++/// Fast hypercall output.
++pub const WHV_SYNTHETIC_FAST_HYPERCALL_OUTPUT: u64 = 1 << 18;
++/// Synthetic timers in direct mode (no SynIC message, an APIC vector).
++pub const WHV_SYNTHETIC_DIRECT_SYNTHETIC_TIMERS: u64 = 1 << 22;
++/// Extended processor masks in hypercalls.
++pub const WHV_SYNTHETIC_EXTENDED_PROCESSOR_MASKS: u64 = 1 << 24;
++/// HvCallFlushVirtualAddressSpace / HvCallFlushVirtualAddressList.
++pub const WHV_SYNTHETIC_TB_FLUSH_HYPERCALLS: u64 = 1 << 25;
++/// HvCallSendSyntheticClusterIpi.
++pub const WHV_SYNTHETIC_SYNTHETIC_CLUSTER_IPI: u64 = 1 << 26;
+-- 
+2.54.0.windows.1
+

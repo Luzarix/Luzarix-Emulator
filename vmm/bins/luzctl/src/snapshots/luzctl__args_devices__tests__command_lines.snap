@@ -1,0 +1,39 @@
+---
+source: bins/luzctl/src/args_devices.rs
+expression: "parsed.join(\"\\n\\n\")"
+---
+--json devices create Phone --image android-17-x86_64-luz --cpus 4 --memory 4096 --size 1080x2400 --dpi 420 --network mobile:DE:26201:5g --keep-on --label team=qa
+=> Ok(Invocation { json: true, command: DevicesCreate { name: "Phone", labels: {"team": "qa"}, config: Object {"cpu": Object {"count": Number(4)}, "display": Object {"dpi": Number(420), "height": Number(2400), "keep_on": Bool(true), "width": Number(1080)}, "image": Object {"id": String("android-17-x86_64-luz")}, "luz_config": String("1.3"), "memory": Object {"size_mib": Number(4096)}, "network": Object {"country": String("DE"), "generation": String("5g"), "mode": String("mobile"), "operator": String("26201")}, "profile": String("testing")}, proxy: None, plain: false } })
+
+devices create Phone --image img --graphics gpu --plain-image
+=> Ok(Invocation { json: false, command: DevicesCreate { name: "Phone", labels: {}, config: Object {"gpu": Object {"mode": String("gpu")}, "image": Object {"id": String("img")}, "luz_config": String("1.3"), "profile": String("testing")}, proxy: None, plain: true } })
+
+devices create Phone --image img --power eco --recovery frozen --app clock --app notes --time-zone Europe/Berlin --no-root
+=> Ok(Invocation { json: false, command: DevicesCreate { name: "Phone", labels: {}, config: Object {"apps": Array [String("clock"), String("notes")], "image": Object {"id": String("img")}, "luz_config": String("1.4"), "power_mode": String("eco"), "profile": String("testing"), "recovery": Object {"after_failure": Bool(true), "when_frozen": Bool(true)}, "root": Bool(false), "time_zone": String("Europe/Berlin")}, proxy: None, plain: false } })
+
+devices edit Phone --name Tablet --force
+=> Ok(Invocation { json: false, command: DevicesEdit { device: "Phone", changes: Object {"force": Bool(true), "name": String("Tablet")}, proxy: None } })
+
+devices edit Phone --proxy none
+=> Ok(Invocation { json: false, command: DevicesEdit { device: "Phone", changes: Object {}, proxy: Some("none") } })
+
+devices start Phone --wait
+=> Ok(Invocation { json: false, command: DevicesStart { device: "Phone", wait: true, cold: false } })
+
+devices stop Phone --timeout-ms 5000
+=> Ok(Invocation { json: false, command: DevicesStop { device: "Phone", force: false, timeout_ms: Some(5000) } })
+
+device Phone swipe 600 700 100 700
+=> Ok(Invocation { json: false, command: Device { device: "Phone", action: Swipe { from: (600, 700), to: (100, 700) } } })
+
+device Phone call battery.set {"level":50}
+=> Ok(Invocation { json: false, command: Device { device: "Phone", action: Call { method: "battery.set", params: Some(Object {"level": Number(50)}) } } })
+
+service stop --stop-devices
+=> Ok(Invocation { json: false, command: ServiceStop { stop_devices: true } })
+
+images import C:/images/my-build --id my-build
+=> Ok(Invocation { json: false, command: ImagesImport { path: "C:/images/my-build", base: None, id: Some("my-build"), check_boot: true } })
+
+images import system.img.gz --base android-17-x86_64-luz --no-boot-check
+=> Ok(Invocation { json: false, command: ImagesImport { path: "system.img.gz", base: Some("android-17-x86_64-luz"), id: None, check_boot: false } })

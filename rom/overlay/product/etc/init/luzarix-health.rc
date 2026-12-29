@@ -1,0 +1,12 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+# Luzarix board: the health HAL reads the board's battery (crosvm goldfish battery fed by the host
+# charge model, `luz-signals`) from sysfs. The binary is Cuttlefish's with
+# its fixed values taken out (`rom/pipeline/luzrom/health.py`); this definition replaces the vendor
+# APEX one (same service name; init parses /product/etc/init first).
+service vendor.health-cuttlefish /product/bin/hw/android.hardware.health-service.luzarix
+    class hal
+    user system
+    group system
+    capabilities WAKE_ALARM BLOCK_SUSPEND
+    file /dev/kmsg w

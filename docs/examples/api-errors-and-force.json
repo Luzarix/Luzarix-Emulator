@@ -1,0 +1,35 @@
+[
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": "m1", "method": "session.hello", "params": {
+    "client": "luzarix-manager/0.2.0", "versions": ["1.0"], "events": ["device.removed"] } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": "m1", "result": {
+    "version": "1.0", "server": "luzd/0.1.0", "client": "luzarix-manager",
+    "methods": ["session.hello", "devices.list", "devices.create", "devices.delete", "device.call", "images.delete"],
+    "events": ["device.removed"] } } },
+
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": "m2", "method": "devices.delete",
+    "params": { "device": "Engine phone" } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": "m2", "error": { "code": -32010,
+    "message": "The device was created by another client", "data": { "kind": "force_required", "retryable": false,
+    "detail": "luzarix-engine" } } } },
+
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": "m3", "method": "devices.create", "params": {
+    "name": "phone 1", "config": { "luz_config": "1.1", "profile": "testing", "image": { "id": "android-17-x86_64-luz" } } } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": "m3", "error": { "code": -32009,
+    "message": "The name is taken", "data": { "kind": "conflict", "retryable": false, "detail": "name" } } } },
+
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": "m4", "method": "device.call", "params": {
+    "device": "Phone 2", "method": "input.key", "params": { "key": "KEY_HOMEPAGE", "action": "press" } } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": "m4", "error": { "code": -32001,
+    "message": "The device is not running", "data": { "kind": "vm_state", "retryable": false, "detail": "stopped" } } } },
+
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": "m5", "method": "images.delete",
+    "params": { "image": "android-17-x86_64-luz@2026.12.6" } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": "m5", "error": { "code": -32009,
+    "message": "Devices use the image", "data": { "kind": "conflict", "retryable": false, "detail": "3 devices" } } } },
+
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": "m6", "method": "devices.delete",
+    "params": { "device": "Engine phone", "force": true } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "method": "device.removed", "params": {
+    "device": "0b7e4d2c-81f6-4a3e-b5c9-7d2e1f0a9c48", "by": "luzarix-manager" } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": "m6", "result": {} } }
+]

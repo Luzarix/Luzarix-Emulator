@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "about": "Vulkan drivers gfxstream does not run on (ADR 0018). A rule matches when every member it has matches: vendor_id, device_ids, driver_id (VkDriverId), name_contains (case ignored), driver_below (dotted numbers, the driver text of luz_graphics::driver_text). `auto` does not use a matched GPU; the issue is shown with the hint to update the driver.",
+  "rules": [
+    {
+      "driver_id": 23,
+      "issue": "Vulkan on Direct3D 12 (Dozen) is a translation layer, not a GPU driver"
+    },
+    {
+      "name_contains": "Microsoft Basic Render",
+      "issue": "the Microsoft Basic Render Driver has no GPU"
+    }
+  ]
+}

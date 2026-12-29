@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright 2026 The Luzarix Authors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- The circle behind the small icons of a closed folder. -->
+<resources>
+    <color name="folder_preview_light">#47ffffff</color>
+    <color name="folder_preview_dark">#47ffffff</color>
+</resources>

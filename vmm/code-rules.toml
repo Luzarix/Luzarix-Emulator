@@ -1,0 +1,40 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+# Code rules of the luzvm workspace, checked by `ci/check_code_rules.py`.
+# Changing a rank or a group rule is an architecture change: record it in an ADR.
+
+# A crate may depend on crates of a lower rank, and on crates of its own group when `internal = true`.
+# Groups with `unsafe = false` must start every crate root with `#![forbid(unsafe_code)]`.
+[groups]
+platform = { rank = 0, internal = true, unsafe = true }
+memory = { rank = 1, internal = true, unsafe = true }
+hypervisor = { rank = 2, internal = true, unsafe = true }
+bus = { rank = 3, internal = true, unsafe = false }
+storage = { rank = 3, internal = true, unsafe = false }
+devices = { rank = 4, internal = false, unsafe = false }
+services = { rank = 4, internal = true, unsafe = false }
+media = { rank = 4, internal = true, unsafe = false }
+board = { rank = 5, internal = true, unsafe = false }
+control = { rank = 6, internal = true, unsafe = false }
+# The service API lea/1 and the luzd service with its client library (ADR 0010).
+api = { rank = 7, internal = true, unsafe = false }
+service = { rank = 8, internal = true, unsafe = false }
+bins = { rank = 9, internal = false, unsafe = false }
+# Test, bench and fuzz packages may depend on anything.
+harness = { rank = 10, internal = true, unsafe = false }
+
+# Device and board code never knows which hypervisor runs under it (rule 4):
+# only these crates may depend on a hypervisor backend.
+[backends]
+crates = ["luz-hypervisor-whp", "luz-hypervisor-hvf"]
+dependents = ["luzvm", "luz-probe"]
+
+[size]
+max_file_lines = 300
+# Paths relative to vmm/, each with a reason.
+exceptions = []
+
+# Words that must not appear in names of files, crates and items.
+# `fn new` alone is the Rust constructor convention and stays allowed.
+[names]
+banned = ["fix", "universal", "fast", "super", "new", "v2", "temp"]

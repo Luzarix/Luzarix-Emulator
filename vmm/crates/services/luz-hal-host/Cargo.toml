@@ -1,0 +1,20 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "luz-hal-host"
+description = "Host ends of the guest HALs (Cuttlefish-compatible): modem with SMS, GNSS, sensors, battery."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+luz-platform.workspace = true
+luz-signals.workspace = true
+roxmltree.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

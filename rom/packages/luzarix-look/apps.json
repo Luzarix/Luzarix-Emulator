@@ -1,0 +1,139 @@
+{
+  "luz_app_set": 1,
+  "about": "The apps of a device, in the place of Android's own samples: ready-made builds of open projects, pinned by version and SHA-256. `optional` ones are in the image, and a device has them only when its owner picks them.",
+  "apps": [
+    {
+      "name": "Phone",
+      "package": "org.fossify.phone",
+      "version": "1.11.1",
+      "optional": false,
+      "url": "https://github.com/FossifyOrg/Phone/releases/download/1.11.1/phone-22-foss-release.apk",
+      "sha256": "d1ad08467034e5138a6e68f03b6e150f0bb010dfcbf490ff3d2bd4822b755728",
+      "spdx": "GPL-3.0-only",
+      "source": "https://github.com/FossifyOrg/Phone/tree/7de52a31a4d3cfc53e6cbc298a17ffca4e69141e"
+    },
+    {
+      "name": "Messages",
+      "package": "org.fossify.messages",
+      "version": "1.10.3",
+      "optional": false,
+      "url": "https://github.com/FossifyOrg/Messages/releases/download/1.10.3/messages-27-foss-release.apk",
+      "sha256": "76cb0756d22fae9b8b24683d550d7391963b9b856d331dd536f74de8bf628674",
+      "spdx": "GPL-3.0-only",
+      "source": "https://github.com/FossifyOrg/Messages/tree/60f3557be0cb5d8dfe472f2434a224236eb6620a"
+    },
+    {
+      "name": "Contacts",
+      "package": "org.fossify.contacts",
+      "version": "1.6.0",
+      "optional": false,
+      "url": "https://github.com/FossifyOrg/Contacts/releases/download/1.6.0/contacts-13-foss-release.apk",
+      "sha256": "6a89be96b5ec39f5e2b11bd61dc7031f4b88261b324ab13af5743fbc62f0cddb",
+      "spdx": "GPL-3.0-only",
+      "source": "https://github.com/FossifyOrg/Contacts/tree/e9e584cba47d254fe389e703fc7c5ffd4b9b6166"
+    },
+    {
+      "name": "Gallery",
+      "package": "org.fossify.gallery",
+      "version": "1.14.3",
+      "optional": false,
+      "url": "https://github.com/FossifyOrg/Gallery/releases/download/1.14.3/gallery-54-foss-x86_64-release.apk",
+      "sha256": "b8c79529cd88edd87972a5d10e4deace6499cf45a4f31a4444535bc0bd4b6507",
+      "spdx": "GPL-3.0-only",
+      "source": "https://github.com/FossifyOrg/Gallery/tree/b286bf52f755474bc4f8fdf1d68e17765d4316d4"
+    },
+    {
+      "name": "Files",
+      "package": "org.fossify.filemanager",
+      "version": "1.6.5",
+      "optional": false,
+      "url": "https://github.com/FossifyOrg/File-Manager/releases/download/1.6.5/file-manager-17-foss-release.apk",
+      "sha256": "ba653eade09420992b7d0168febf2bf2b7c0b5392c0c1199a5c2a752d20dc9f4",
+      "spdx": "GPL-3.0-only",
+      "source": "https://github.com/FossifyOrg/File-Manager/tree/8425ad35abb0fc5d217787d519bc95125928657e"
+    },
+    {
+      "name": "Clock",
+      "package": "org.fossify.clock",
+      "version": "1.6.0",
+      "optional": true,
+      "url": "https://github.com/FossifyOrg/Clock/releases/download/1.6.0/clock-10-foss-release.apk",
+      "sha256": "43cf9f0ec45f1f1ff2df47286622e5b8f3acedaeb07b7f7641b5243dbedca079",
+      "spdx": "GPL-3.0-only",
+      "source": "https://github.com/FossifyOrg/Clock/tree/4ecb9e33c51c0b2096af2379e7ac9dc17c3e07e6"
+    },
+    {
+      "name": "Calendar",
+      "package": "org.fossify.calendar",
+      "version": "1.12.2",
+      "optional": true,
+      "url": "https://github.com/FossifyOrg/Calendar/releases/download/1.12.2/calendar-25-foss-release.apk",
+      "sha256": "2825816d0a972bd85eb289e556221293fadecfd3179a4a2531bde6f89c6f0238",
+      "spdx": "GPL-3.0-only",
+      "source": "https://github.com/FossifyOrg/Calendar/tree/0a936ec8c43b669ffb0a8c29b0d08347066a75ae"
+    },
+    {
+      "name": "Calculator",
+      "package": "org.fossify.math",
+      "version": "1.4.0",
+      "optional": true,
+      "url": "https://github.com/FossifyOrg/Calculator/releases/download/1.4.0/calculator-10-foss-release.apk",
+      "sha256": "7c5443c22d6d62c67dfe80df33ea9161ff0fa440f92590bcb45d7008b57613ed",
+      "spdx": "GPL-3.0-only",
+      "source": "https://github.com/FossifyOrg/Calculator/tree/77e2490684d5722e25d177608792b8e35610e990"
+    },
+    {
+      "name": "Notes",
+      "package": "org.fossify.notes",
+      "version": "1.7.0",
+      "optional": true,
+      "url": "https://github.com/FossifyOrg/Notes/releases/download/1.7.0/notes-13-foss-release.apk",
+      "sha256": "5a56e0e39cc488e1f3b947d3801006d3b7450ec73c67f03195c64c5fd3b6bced",
+      "spdx": "GPL-3.0-only",
+      "source": "https://github.com/FossifyOrg/Notes/tree/786fc41f68d1aed8d82144a6de0127ed4dbe8b61"
+    },
+    {
+      "name": "Music",
+      "package": "org.fossify.musicplayer",
+      "version": "1.8.6",
+      "optional": true,
+      "url": "https://github.com/FossifyOrg/Music-Player/releases/download/1.8.6/musicplayer-19-foss-release.apk",
+      "sha256": "bdc2adc4e75399838eebda71b53906902ab7db2df8674d9f8700bb85b17c7b92",
+      "spdx": "GPL-3.0-only",
+      "source": "https://github.com/FossifyOrg/Music-Player/tree/ac9c89136a173c88375ca0e21e801fabe3d39c18"
+    },
+    {
+      "name": "Recorder",
+      "package": "org.fossify.voicerecorder",
+      "version": "1.7.5",
+      "optional": true,
+      "url": "https://github.com/FossifyOrg/Voice-Recorder/releases/download/1.7.5/voicerecorder-22-foss-release.apk",
+      "sha256": "4327681aa24a272d85b900344009ea9f4c04f2414e18eb2686c7ebf332a22d78",
+      "spdx": "GPL-3.0-only",
+      "source": "https://github.com/FossifyOrg/Voice-Recorder/tree/f544aca212d07462a3c977af844744db08dd9404"
+    },
+    {
+      "name": "Camera",
+      "package": "app.grapheneos.camera",
+      "version": "95",
+      "optional": false,
+      "url": "https://github.com/GrapheneOS/Camera/releases/download/95/Camera-95.apk",
+      "sha256": "7fe4c474a1ce162f0d508191d359e77ec7d18fa435fd6976f65363343e3611ef",
+      "spdx": "MIT",
+      "source": "https://github.com/GrapheneOS/Camera/tree/a3b5f540c75eb4756387b70056f3d499970c2162"
+    },
+    {
+      "name": "Chromium",
+      "package": "org.chromium.chrome",
+      "version": "159",
+      "optional": false,
+      "resign": true,
+      "url": "https://storage.googleapis.com/chromium-browser-snapshots/AndroidDesktop_x64/1739905/chrome-android-desktop.zip",
+      "sha256": "dcb8b86b28e07c3b75ebddf596ce31c654b6b91f8f46f04738bb7b7283fe141e",
+      "member": "chrome-android-desktop/apks/ChromePublic.apk",
+      "member_sha256": "b721b2331142f821b12cc51573a949dde62384e34cc75d6ed227d4bf1000fdeb",
+      "spdx": "BSD-3-Clause",
+      "source": "https://chromium.googlesource.com/chromium/src/+/add2dc6bfb84b905c983006e60e23494a082f500"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+blank_issues_enabled: true
+contact_links:
+  - name: Security problem
+    url: https://github.com/Luzarix/Luzarix-Emulator/security/advisories/new
+    about: Report it privately, not as a public issue.
+  - name: Documentation
+    url: https://github.com/Luzarix/Luzarix-Emulator/blob/main/docs/README.md
+    about: Commands, the API and how to build the emulator.

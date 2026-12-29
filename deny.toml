@@ -1,0 +1,74 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+# cargo-deny: licences, advisories, bans, sources — one policy for every Rust workspace of the repository
+# (`vmm`, `vmm/fuzz`, `apps/manager/src-tauri`, the guest programs under `rom/packages`); `ci/check.ps1` runs it on
+# each with `--config <repository>/deny.toml`. Allowed licences are permissive only: no GPL code is linked into luzvm
+# (ADR 0010). Anything else is an exception for a named crate, with the reason next to it.
+
+[graph]
+targets = ["x86_64-pc-windows-msvc", "aarch64-apple-darwin", "x86_64-unknown-linux-musl"]   # host · Mac · guest
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+ignore = []
+
+[licenses]
+version = 2
+confidence-threshold = 0.9
+unused-allowed-license = "allow"
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+
+# MPL-2.0 (file-level copyleft): CSS parsing of the manager's web view (Tauri / wry); shipped unmodified, their source
+# is public on crates.io and the licence text goes into the manager's notices (docs/third-party.md).
+[[licenses.exceptions]]
+crate = "cssparser"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+crate = "cssparser-macros"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+crate = "dtoa-short"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+crate = "option-ext"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+crate = "selectors"
+allow = ["MPL-2.0"]
+
+# NCSA (permissive, LLVM's libFuzzer): fuzz targets only (`vmm/fuzz`), never shipped.
+[[licenses.exceptions]]
+crate = "libfuzzer-sys"
+allow = ["NCSA"]
+
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

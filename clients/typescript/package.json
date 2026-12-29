@@ -1,0 +1,40 @@
+{
+  "name": "@luzarix/emulator",
+  "version": "0.1.0",
+  "private": true,
+  "description": "TypeScript client of the Luzarix Emulator service API lea/1",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./browser": {
+      "types": "./dist/browser.d.ts",
+      "default": "./dist/browser.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "README.md"
+  ],
+  "scripts": {
+    "generate": "node scripts/generate-types.mjs",
+    "build": "tsc -p tsconfig.json",
+    "pretest": "tsc -p tsconfig.json",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "@types/node": "20.19.43",
+    "@types/ws": "8.18.2",
+    "typescript": "5.9.3"
+  },
+  "dependencies": {
+    "ws": "8.23.4"
+  }
+}

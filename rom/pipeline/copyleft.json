@@ -1,0 +1,38 @@
+{
+  "about": "What the image has from others under a licence that asks for its source (GPL, LGPL, MPL, EPL): the exact revisions of ci.android.com build 16968706 (manifest_16968706.xml of aosp_cf_x86_64_only_phone-userdebug) and, for its WebView, of Chromium 145.0.7632.218. The kernel has its own list, rom/kernel/sources.json. `notice` are the names in the image's NOTICE.xml.gz; copyleft_notice.py finds what this list lacks.",
+  "base": "https://android.googlesource.com/",
+  "build_id": "16968706",
+  "only_mentioned": {
+    "ANGLE": "BSD-3-Clause; the text of the GPL stands in its notice for a Bison skeleton with the exception for generated parsers",
+    "freetype": "the FreeType licence, chosen over the GPL its notice offers beside it",
+    "ICU": "Unicode-3.0; its notice names build scripts under the GPL with the exception for generated files",
+    "kotlinc": "the notice of the whole Kotlin compiler; the apps have its Apache-2.0 standard library",
+    "prebuilts/tools": "the notice of a folder of build tools; of them Dialer has javax.inject, Apache-2.0"
+  },
+  "archives": [
+    {"file": "bpftool-707a2f3.tgz", "project": "platform/external/bpftool", "revision": "707a2f3848c4b87b1b37890da1f4ca5d22390ee0", "path": "", "spdx": "GPL-2.0-only OR BSD-2-Clause", "notice": ["bpftool"]},
+    {"file": "dnsmasq-37720d7.tgz", "project": "platform/external/dnsmasq", "revision": "37720d7ebe90b68428dc265204cebf26990f4edd", "path": "", "spdx": "GPL-2.0-only OR GPL-3.0-only", "notice": ["dnsmasq"]},
+    {"file": "e2fsprogs-3eb1724.tgz", "project": "platform/external/e2fsprogs", "revision": "3eb17241db7cd4408cc1bce9d25b602465ace8ff", "path": "", "spdx": "GPL-2.0-only AND LGPL-2.0-only", "notice": ["e2fsprogs"]},
+    {"file": "eigen-711c7cd.tgz", "project": "platform/external/eigen", "revision": "711c7cdce03a5e52d73f6f85bbe198324bfccc0b", "path": "", "spdx": "MPL-2.0", "notice": ["AndroidNeuralNetworks"]},
+    {"file": "elfutils-219c3a3.tgz", "project": "platform/external/elfutils", "revision": "219c3a368b121307f2e05593cee89b8591cc40b9", "path": "", "spdx": "GPL-2.0-or-later OR LGPL-3.0-or-later"},
+    {"file": "exfatprogs-02af625.tgz", "project": "platform/external/exfatprogs", "revision": "02af625a7b521040c883aa91910a8278e22a21ff", "path": "", "spdx": "GPL-2.0-or-later", "notice": ["exfatprogs"]},
+    {"file": "f2fs-tools-c64468c.tgz", "project": "platform/external/f2fs-tools", "revision": "c64468cb6397fb63bded0f549438b472f7e7cf88", "path": "", "spdx": "GPL-2.0-only AND LGPL-2.1-only", "notice": ["f2fs-tools"]},
+    {"file": "fec-90857de.tgz", "project": "platform/external/fec", "revision": "90857deb7973c0ca24c79b9c1809fc9667f32c4f", "path": "", "spdx": "LGPL-2.1-only", "notice": ["fec"]},
+    {"file": "gptfdisk-e6867ac.tgz", "project": "platform/external/gptfdisk", "revision": "e6867acc464878771f1cc139e14e058238ace238", "path": "", "spdx": "GPL-2.0-or-later", "notice": ["gptfdisk"]},
+    {"file": "hyphenation-patterns-487eaf7.tgz", "project": "platform/external/hyphenation-patterns", "revision": "487eaf7776fa0733d9835747032288ab0b549a70", "path": "", "spdx": "GPL-2.0-or-later AND LGPL-3.0-or-later AND MPL-1.1", "notice": ["Tex-hyphen", "LibreOffice Swedish Hyphenation Dictionary", "laboratory50"]},
+    {"file": "iproute2-98d5831.tgz", "project": "platform/external/iproute2", "revision": "98d58311c2235def6596bda3a0da9366de2979e0", "path": "", "spdx": "GPL-2.0-or-later", "notice": ["iproute2"]},
+    {"file": "iptables-df1a07f.tgz", "project": "platform/external/iptables", "revision": "df1a07fd3d0c157a71a4c157cc728062a01032b2", "path": "", "spdx": "GPL-2.0-or-later", "notice": ["iptables"]},
+    {"file": "junit-03edf7d.tgz", "project": "platform/external/junit", "revision": "03edf7d5a0d9c3fb8d4043d029dd3099e6f0f6b0", "path": "", "spdx": "EPL-1.0", "notice": ["junit"]},
+    {"file": "libbpf-9723b4d.tgz", "project": "platform/external/libbpf", "revision": "9723b4de6459ab48b361aed3bae5df3c1bd20cb8", "path": "", "spdx": "LGPL-2.1-only OR BSD-2-Clause"},
+    {"file": "libcap-9a2ead0.tgz", "project": "platform/external/libcap", "revision": "9a2ead0b5a377a75849cb0656aa553b5452a7080", "path": "", "spdx": "BSD-3-Clause OR GPL-2.0-only", "notice": ["libcap"]},
+    {"file": "libexif-e180c53.tgz", "project": "platform/external/libexif", "revision": "e180c53a25cc0f26e6e0caf4a2708c41b8ec5214", "path": "", "spdx": "LGPL-2.1-or-later", "notice": ["libexif"]},
+    {"file": "libfuse-47f83ca.tgz", "project": "platform/external/libfuse", "revision": "47f83ca03e9ce8f8dc014605d059e3377ad2eafe", "path": "", "spdx": "GPL-2.0-only AND LGPL-2.1-only"},
+    {"file": "libnl-2be7f44.tgz", "project": "platform/external/libnl", "revision": "2be7f4458cf7c7831df8fbac395e6a7222d0d13f", "path": "", "spdx": "LGPL-2.1-only", "notice": ["libnl"]},
+    {"file": "v4l-utils-c39be2d.tgz", "project": "platform/external/v4l-utils", "revision": "c39be2de7d3867cacd891e56d625b205bfd7758b", "path": "", "spdx": "GPL-2.0-or-later AND LGPL-2.1-or-later", "notice": ["v4l-utils"]},
+    {"file": "libcore-4ebfb39.tgz", "project": "platform/libcore", "revision": "4ebfb391ee0109d16abe6e2bc965724b940928c5", "path": "ojluni", "spdx": "GPL-2.0-only WITH Classpath-exception-2.0"},
+    {"file": "bpfprogs-60f086e.tgz", "project": "platform/system/bpfprogs", "revision": "60f086effe11d1afb248ff3c9a2a780b66a34506", "path": "", "spdx": "GPL-2.0-only WITH Classpath-exception-2.0", "notice": ["system/bpfprogs"]},
+    {"file": "webview-blink-renderer-d864cf7.tgz", "base": "https://chromium.googlesource.com/", "project": "chromium/src", "revision": "d864cf709544129e9a4f101247d08628a864dcc5", "path": "third_party/blink/renderer", "spdx": "LGPL-2.1-or-later"},
+    {"file": "webview-blink-public-d864cf7.tgz", "base": "https://chromium.googlesource.com/", "project": "chromium/src", "revision": "d864cf709544129e9a4f101247d08628a864dcc5", "path": "third_party/blink/public", "spdx": "LGPL-2.1-or-later"},
+    {"file": "webview-ffmpeg-fd8d327.tgz", "base": "https://chromium.googlesource.com/", "project": "chromium/third_party/ffmpeg", "revision": "fd8d327732d4c4a3ef831f4de49635e9528cb73e", "path": "", "spdx": "LGPL-2.1-or-later"}
+  ]
+}

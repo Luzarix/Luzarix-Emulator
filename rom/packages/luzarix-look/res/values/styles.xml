@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright 2026 The Luzarix Authors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<resources>
+    <!-- Readable on a light and on a dark picture. -->
+    <style name="OnWallpaper">
+        <item name="android:textColor">#ffffffff</item>
+        <item name="android:shadowColor">#59000000</item>
+        <item name="android:shadowDy">1</item>
+        <item name="android:shadowRadius">6</item>
+    </style>
+</resources>

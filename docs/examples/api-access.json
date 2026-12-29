@@ -1,0 +1,45 @@
+[
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 1, "method": "session.hello", "params": {
+    "client": "luzctl/0.1.0", "versions": ["1.9"], "events": [] } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 1, "result": {
+    "version": "1.9", "server": "luzd/0.1.0", "client": "luzctl",
+    "methods": ["session.hello", "access.set_network", "access.list", "access.add", "access.remove"], "events": [] } } },
+
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 6, "method": "access.set_network", "params": {
+    "listen": "192.0.2.20:7440", "origins": ["https://panel.example"], "stream_hosts": ["media.example"] } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 6, "result": {
+    "listening": "192.0.2.20:7440", "tls": true,
+    "certificate_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+    "certificate_file": "D:/data/access/certificate.pem",
+    "origins": ["https://panel.example"], "hosts": [], "stream_hosts": ["media.example"], "computer_addresses": [{ "address": "192.0.2.20", "connection": "Ethernet" }] } } },
+
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 2, "method": "access.add", "params": { "name": "laptop",
+    "rights": "control", "devices": ["5f0c1f6e-3d0a-4b7e-9c55-0d5f5a0b8f11"] } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 2, "result": { "name": "laptop",
+    "token": "luz_0000000000000000000000000000000000000000000000000000000000000000",
+    "created_at_ms": 1798000000000, "rights": "control", "devices": ["5f0c1f6e-3d0a-4b7e-9c55-0d5f5a0b8f11"] } } },
+
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 3, "method": "access.list" } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 3, "result": {
+    "network": { "listening": "192.0.2.20:7440", "tls": true,
+      "certificate_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "certificate_file": "D:/data/access/certificate.pem",
+      "origins": ["https://panel.example"], "hosts": [], "stream_hosts": ["media.example"] },
+    "tokens": [ { "name": "laptop", "created_at_ms": 1798000000000, "rights": "control",
+        "devices": ["5f0c1f6e-3d0a-4b7e-9c55-0d5f5a0b8f11"], "last_used_at_ms": 1798000600000, "connections": 1 },
+      { "name": "server", "created_at_ms": 1798000000000, "rights": "manage", "connections": 0 } ] } } },
+
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 4, "method": "access.remove", "params": { "name": "phone" } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 4, "error": {
+    "code": -32004, "message": "no token `phone`", "data": { "kind": "not_found", "retryable": false } } } },
+
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 5, "method": "service.shutdown", "params": {} } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 5, "error": {
+    "code": -32013, "message": "not available over the network: nobody over the network could start the service again",
+    "data": { "kind": "not_permitted", "retryable": false, "detail": "service.shutdown" } } } },
+
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 7, "method": "devices.delete", "params": { "device": "Phone" } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 7, "error": {
+    "code": -32013, "message": "`devices.delete` needs a token with the level `manage`, not `control`",
+    "data": { "kind": "not_permitted", "retryable": false, "detail": "devices.delete" } } } }
+]

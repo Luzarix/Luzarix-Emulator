@@ -1,0 +1,630 @@
+diff --git a/host/frame_buffer.cpp b/host/frame_buffer.cpp
+index c56d1ec..c528d20 100644
+--- a/host/frame_buffer.cpp
++++ b/host/frame_buffer.cpp
+@@ -5566,6 +5566,10 @@ bool FrameBuffer::hasEmulationGl() const { return mImpl->hasEmulationGl(); }
+ 
+ bool FrameBuffer::hasEmulationVk() const { return mImpl->hasEmulationVk(); }
+ 
++vk::VkEmulation* FrameBuffer::luzEmulationVk() {
++    return mImpl->hasEmulationVk() ? &mImpl->getEmulationVk() : nullptr;
++}
++
+ bool FrameBuffer::setColorBufferVulkanMode(HandleType colorBufferHandle, uint32_t mode) {
+     return mImpl->setColorBufferVulkanMode(colorBufferHandle, mode);
+ }
+diff --git a/host/frame_buffer.h b/host/frame_buffer.h
+index b845f07..6ceefe1 100644
+--- a/host/frame_buffer.h
++++ b/host/frame_buffer.h
+@@ -65,6 +65,9 @@ struct RenderOpt;
+ namespace host {
+ 
+ class GlobalState;
++namespace vk {
++class VkEmulation;
++}  // namespace vk
+ 
+ // The FrameBuffer class holds the global state of the emulation library on
+ // top of the underlying EGL/GLES implementation. It should probably be
+@@ -449,6 +452,8 @@ class FrameBuffer : public gfxstream::base::EventNotificationSupport<FrameBuffer
+ 
+     bool hasEmulationGl() const;
+     bool hasEmulationVk() const;
++    // Luzarix: the Vulkan emulation for frames shared as D3D11 textures, or null.
++    vk::VkEmulation* luzEmulationVk();
+ 
+     bool setColorBufferVulkanMode(HandleType colorBufferHandle, uint32_t mode);
+     int32_t mapGpaToBufferHandle(uint32_t bufferHandle, uint64_t gpa, uint64_t size = 0);
+diff --git a/host/virtio_gpu_gfxstream_renderer.cpp b/host/virtio_gpu_gfxstream_renderer.cpp
+index fc6ddf2..9d402b7 100644
+--- a/host/virtio_gpu_gfxstream_renderer.cpp
++++ b/host/virtio_gpu_gfxstream_renderer.cpp
+@@ -36,6 +36,7 @@ extern "C" {
+ #include "render-utils/RenderLib.h"
+ #include "render_thread.h"
+ #include "virtio_gpu_frontend.h"
++#include "vulkan/vk_common_operations.h"
+ #include "vulkan/vk_utils.h"
+ #include "vulkan/vulkan_dispatch.h"
+ 
+@@ -472,6 +473,43 @@ VG_EXPORT void stream_renderer_flush(uint32_t res_handle) {
+     sFrontend()->flushResource(res_handle);
+ }
+ 
++// Luzarix: scanout frames shared as D3D11 textures (vulkan/vk_luz_shared_frames.cpp).
++
++// The LUID of the GPU the textures must live on; -EINVAL without shared-frame support.
++VG_EXPORT int stream_renderer_luz_adapter_luid(uint64_t* luid) {
++    auto emulation = FrameBuffer::getFB() ? FrameBuffer::getFB()->luzEmulationVk() : nullptr;
++    if (!emulation || !emulation->luzSharedFramesSupported() || !luid) {
++        return -EINVAL;
++    }
++    auto value = emulation->luzAdapterLuid();
++    if (!value) {
++        return -EINVAL;
++    }
++    *luid = *value;
++    return 0;
++}
++
++// Copies the ColorBuffer of resource `res_handle` into the shared D3D11 texture `texture` (NT
++// handle, width x height, R8G8B8A8_UNORM) and signals the shared D3D11 fence `fence` with `value`.
++VG_EXPORT int stream_renderer_luz_copy_to_shared(uint32_t res_handle, void* texture,
++                                                 uint32_t width, uint32_t height, void* fence,
++                                                 uint64_t value) {
++    auto emulation = FrameBuffer::getFB() ? FrameBuffer::getFB()->luzEmulationVk() : nullptr;
++    if (!emulation ||
++        !emulation->luzCopyColorBufferToShared(res_handle, texture, width, height, fence, value)) {
++        return -EINVAL;
++    }
++    return 0;
++}
++
++// Forgets an imported texture or fence handle before the caller closes it.
++VG_EXPORT void stream_renderer_luz_release_shared(void* handle) {
++    auto emulation = FrameBuffer::getFB() ? FrameBuffer::getFB()->luzEmulationVk() : nullptr;
++    if (emulation) {
++        emulation->luzReleaseShared(handle);
++    }
++}
++
+ VG_EXPORT int stream_renderer_create_blob(uint32_t ctx_id, uint32_t res_handle,
+                                           const struct stream_renderer_create_blob* create_blob,
+                                           const struct iovec* iovecs, uint32_t num_iovs,
+diff --git a/host/vulkan/CMakeLists.txt b/host/vulkan/CMakeLists.txt
+index 575f568..f41f3cb 100644
+--- a/host/vulkan/CMakeLists.txt
++++ b/host/vulkan/CMakeLists.txt
+@@ -36,6 +36,7 @@ add_library(gfxstream-vulkan-server
+             render_thread_info_vk.cpp
+             vk_android_native_buffer_operations.cpp
+             vk_common_operations.cpp
++            vk_luz_shared_frames.cpp
+             vk_decoder.cpp
+             vk_decoder_global_state.cpp
+             vk_decoder_snapshot.cpp
+diff --git a/host/vulkan/vk_common_operations.cpp b/host/vulkan/vk_common_operations.cpp
+index dc62469..c892642 100644
+--- a/host/vulkan/vk_common_operations.cpp
++++ b/host/vulkan/vk_common_operations.cpp
+@@ -1333,6 +1333,35 @@ std::unique_ptr<VkEmulation> VkEmulation::create(VulkanDispatch* gvk,
+         selectedDeviceExtensionNames.emplace(VK_EXT_ROBUSTNESS_2_EXTENSION_NAME);
+     }
+ 
++#ifdef _WIN32
++    // Luzarix: frames shared as D3D11 textures (vk_luz_shared_frames.cpp) are signalled through
++    // D3D11 fences, imported as Win32 semaphores with timeline payloads.
++    VkPhysicalDeviceTimelineSemaphoreFeaturesKHR luzTimelineFeatures = {
++        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES_KHR,
++    };
++    {
++        const auto& exts = emulation->mDeviceInfo.extensions;
++        if (emulation->mGetPhysicalDeviceFeatures2Func &&
++            vk_util::extensionSupported(exts, VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME) &&
++            vk_util::extensionSupported(exts, VK_KHR_EXTERNAL_SEMAPHORE_WIN32_EXTENSION_NAME) &&
++            vk_util::extensionSupported(exts, VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME)) {
++            VkPhysicalDeviceFeatures2 query = {
++                .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
++                .pNext = &luzTimelineFeatures,
++            };
++            emulation->mGetPhysicalDeviceFeatures2Func(emulation->mPhysicalDevice, &query);
++            luzTimelineFeatures.pNext = nullptr;
++            if (luzTimelineFeatures.timelineSemaphore) {
++                selectedDeviceExtensionNames.emplace(VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME);
++                selectedDeviceExtensionNames.emplace(
++                    VK_KHR_EXTERNAL_SEMAPHORE_WIN32_EXTENSION_NAME);
++                selectedDeviceExtensionNames.emplace(VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME);
++                emulation->mLuzSharedFrames = true;
++            }
++        }
++    }
++#endif
++
+     std::vector<const char*> selectedDeviceExtensionNamesC;
+     selectedDeviceExtensionNamesC.reserve(selectedDeviceExtensionNames.size());
+     for (const std::string& name : selectedDeviceExtensionNames) {
+@@ -1354,6 +1383,11 @@ std::unique_ptr<VkEmulation> VkEmulation::create(VulkanDispatch* gvk,
+         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+     };
+     vk_append_struct(&deviceCiChain, &physicalDeviceFeatures);
++#ifdef _WIN32
++    if (emulation->mLuzSharedFrames) {
++        vk_append_struct(&deviceCiChain, &luzTimelineFeatures);
++    }
++#endif
+ 
+     std::unique_ptr<VkPhysicalDeviceSamplerYcbcrConversionFeatures> samplerYcbcrConversionFeatures =
+         nullptr;
+@@ -1679,6 +1713,7 @@ VkEmulation::~VkEmulation() {
+     mUdmabufCreator.reset();
+ 
+     if (mDvk) {
++        luzDestroyLocked();
+         for (auto& [cb,fence] : mTransferQueueCommandBufferPool) {
+             mDvk->vkDestroyFence(mDevice, fence, nullptr);
+             mDvk->vkFreeCommandBuffers(mDevice, mCommandPool, 1, &cb);
+diff --git a/host/vulkan/vk_common_operations.h b/host/vulkan/vk_common_operations.h
+index d605cdc..378cb9b 100644
+--- a/host/vulkan/vk_common_operations.h
++++ b/host/vulkan/vk_common_operations.h
+@@ -567,10 +567,43 @@ class VkEmulation {
+                                        AHardwareBuffer* ahb);
+ #endif
+ 
++    // Luzarix: frames shared with other processes as D3D11 textures on this GPU
++    // (vk_luz_shared_frames.cpp). Windows only; false / nullopt elsewhere.
++    bool luzSharedFramesSupported() const { return mLuzSharedFrames; }
++    std::optional<uint64_t> luzAdapterLuid() const;
++    // Copies ColorBuffer `colorBufferHandle` into the shared D3D11 texture `texture` (an NT handle,
++    // `width` x `height`, R8G8B8A8_UNORM) on the GPU and signals the shared D3D11 fence `fence`
++    // with `value` when the copy is done. Textures and fences are imported once per handle.
++    bool luzCopyColorBufferToShared(uint32_t colorBufferHandle, void* texture, uint32_t width,
++                                    uint32_t height, void* fence, uint64_t value);
++    // Forgets an imported texture or fence handle (the caller is about to close it).
++    void luzReleaseShared(void* handle);
++
+    private:
+     friend struct AndroidNativeBufferInfoTestPeer;
+     VkEmulation() = default;
+ 
++    struct LuzSharedImage {
++        VkImage image = VK_NULL_HANDLE;
++        VkDeviceMemory memory = VK_NULL_HANDLE;
++        uint32_t width = 0;
++        uint32_t height = 0;
++    };
++    static constexpr uint32_t kLuzCommandBuffers = 4;
++    bool mLuzSharedFrames = false;
++    std::unordered_map<void*, LuzSharedImage> mLuzImages GUARDED_BY(mMutex);
++    std::unordered_map<void*, VkSemaphore> mLuzFences GUARDED_BY(mMutex);
++    VkCommandPool mLuzCommandPool GUARDED_BY(mMutex) = VK_NULL_HANDLE;
++    VkCommandBuffer mLuzCommandBuffers[kLuzCommandBuffers] GUARDED_BY(mMutex) = {};
++    VkFence mLuzSubmitFences[kLuzCommandBuffers] GUARDED_BY(mMutex) = {};
++    uint32_t mLuzNext GUARDED_BY(mMutex) = 0;
++    LuzSharedImage* luzImportImageLocked(void* texture, uint32_t width, uint32_t height)
++        REQUIRES(mMutex);
++    VkSemaphore luzImportFenceLocked(void* fence) REQUIRES(mMutex);
++    bool luzInitCommandsLocked() REQUIRES(mMutex);
++    void luzReleaseLocked(void* handle) REQUIRES(mMutex);
++    void luzDestroyLocked() REQUIRES(mMutex);
++
+     std::optional<host::RepresentativeColorBufferMemoryTypeInfo>
+     findRepresentativeColorBufferMemoryTypeIndexLocked() REQUIRES(mMutex);
+ 
+diff --git a/host/vulkan/vk_luz_shared_frames.cpp b/host/vulkan/vk_luz_shared_frames.cpp
+new file mode 100644
+index 0000000..948583c
+--- /dev/null
++++ b/host/vulkan/vk_luz_shared_frames.cpp
+@@ -0,0 +1,410 @@
++// Copyright 2026 The Luzarix Authors
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++// http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++// Luzarix: frames shared with other processes as D3D11 textures (the frame ring `lfr` 1.1 of the
++// Luzarix Emulator). The VMM creates shared textures and a shared fence on this GPU; for each
++// scanout flush the ColorBuffer is copied into one texture on the emulation's queue and the fence
++// is signalled with the frame's value. No pixel goes through the CPU.
++
++#include <cstring>
++
++#include "gfxstream/common/logging.h"
++#include "gfxstream/containers/Lookup.h"
++#include "vk_common_operations.h"
++#include "vk_utils.h"
++
++namespace gfxstream {
++namespace host {
++namespace vk {
++
++std::optional<uint64_t> VkEmulation::luzAdapterLuid() const {
++    if (!mDeviceInfo.idProps.deviceLUIDValid) {
++        return std::nullopt;
++    }
++    uint64_t luid = 0;
++    static_assert(sizeof(luid) == VK_LUID_SIZE);
++    std::memcpy(&luid, mDeviceInfo.idProps.deviceLUID, VK_LUID_SIZE);
++    return luid;
++}
++
++#ifdef _WIN32
++
++VkEmulation::LuzSharedImage* VkEmulation::luzImportImageLocked(void* texture, uint32_t width,
++                                                              uint32_t height) {
++    auto it = mLuzImages.find(texture);
++    if (it != mLuzImages.end()) {
++        if (it->second.width == width && it->second.height == height) {
++            return &it->second;
++        }
++        luzReleaseLocked(texture);
++    }
++    auto vk = mDvk;
++    if (!vk->vkGetMemoryWin32HandlePropertiesKHR) {
++        return nullptr;
++    }
++    const VkExternalMemoryImageCreateInfo externalInfo = {
++        .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,
++        .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT,
++    };
++    const VkImageCreateInfo imageCi = {
++        .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
++        .pNext = &externalInfo,
++        .imageType = VK_IMAGE_TYPE_2D,
++        .format = VK_FORMAT_R8G8B8A8_UNORM,
++        .extent = {width, height, 1},
++        .mipLevels = 1,
++        .arrayLayers = 1,
++        .samples = VK_SAMPLE_COUNT_1_BIT,
++        .tiling = VK_IMAGE_TILING_OPTIMAL,
++        .usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT,
++        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
++        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
++    };
++    LuzSharedImage shared{.width = width, .height = height};
++    if (vk->vkCreateImage(mDevice, &imageCi, nullptr, &shared.image) != VK_SUCCESS) {
++        GFXSTREAM_ERROR("Luzarix shared frames: vkCreateImage for a D3D11 texture failed.");
++        return nullptr;
++    }
++    VkMemoryWin32HandlePropertiesKHR handleProps = {
++        .sType = VK_STRUCTURE_TYPE_MEMORY_WIN32_HANDLE_PROPERTIES_KHR,
++    };
++    VkMemoryRequirements requirements = {};
++    vk->vkGetImageMemoryRequirements(mDevice, shared.image, &requirements);
++    if (vk->vkGetMemoryWin32HandlePropertiesKHR(
++            mDevice, VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT, texture, &handleProps) !=
++        VK_SUCCESS) {
++        // Some drivers do not report properties for D3D11 textures; any type of the image fits.
++        handleProps.memoryTypeBits = requirements.memoryTypeBits;
++    }
++    const uint32_t typeBits = requirements.memoryTypeBits & handleProps.memoryTypeBits;
++    uint32_t typeIndex = UINT32_MAX;
++    for (uint32_t i = 0; i < mDeviceInfo.memProps.memoryTypeCount; ++i) {
++        if (!(typeBits & (1u << i))) {
++            continue;
++        }
++        const bool local = mDeviceInfo.memProps.memoryTypes[i].propertyFlags &
++                           VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
++        if (typeIndex == UINT32_MAX || local) {
++            typeIndex = i;
++            if (local) {
++                break;
++            }
++        }
++    }
++    const VkMemoryDedicatedAllocateInfo dedicatedInfo = {
++        .sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO,
++        .image = shared.image,
++    };
++    const VkImportMemoryWin32HandleInfoKHR importInfo = {
++        .sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_WIN32_HANDLE_INFO_KHR,
++        .pNext = &dedicatedInfo,
++        .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT,
++        .handle = texture,
++    };
++    const VkMemoryAllocateInfo allocateInfo = {
++        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
++        .pNext = &importInfo,
++        .allocationSize = requirements.size,
++        .memoryTypeIndex = typeIndex,
++    };
++    if (typeIndex == UINT32_MAX ||
++        vk->vkAllocateMemory(mDevice, &allocateInfo, nullptr, &shared.memory) != VK_SUCCESS ||
++        vk->vkBindImageMemory(mDevice, shared.image, shared.memory, 0) != VK_SUCCESS) {
++        GFXSTREAM_ERROR("Luzarix shared frames: importing a D3D11 texture failed.");
++        if (shared.memory != VK_NULL_HANDLE) {
++            vk->vkFreeMemory(mDevice, shared.memory, nullptr);
++        }
++        vk->vkDestroyImage(mDevice, shared.image, nullptr);
++        return nullptr;
++    }
++    return &mLuzImages.emplace(texture, shared).first->second;
++}
++
++VkSemaphore VkEmulation::luzImportFenceLocked(void* fence) {
++    auto it = mLuzFences.find(fence);
++    if (it != mLuzFences.end()) {
++        return it->second;
++    }
++    auto vk = mDvk;
++    if (!vk->vkImportSemaphoreWin32HandleKHR) {
++        return VK_NULL_HANDLE;
++    }
++    const VkSemaphoreTypeCreateInfoKHR typeInfo = {
++        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO_KHR,
++        .semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE_KHR,
++        .initialValue = 0,
++    };
++    const VkSemaphoreCreateInfo semaphoreCi = {
++        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
++        .pNext = &typeInfo,
++    };
++    VkSemaphore semaphore = VK_NULL_HANDLE;
++    if (vk->vkCreateSemaphore(mDevice, &semaphoreCi, nullptr, &semaphore) != VK_SUCCESS) {
++        return VK_NULL_HANDLE;
++    }
++    const VkImportSemaphoreWin32HandleInfoKHR importInfo = {
++        .sType = VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_WIN32_HANDLE_INFO_KHR,
++        .semaphore = semaphore,
++        .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_D3D12_FENCE_BIT,
++        .handle = fence,
++    };
++    if (vk->vkImportSemaphoreWin32HandleKHR(mDevice, &importInfo) != VK_SUCCESS) {
++        GFXSTREAM_ERROR("Luzarix shared frames: importing a D3D11 fence failed.");
++        vk->vkDestroySemaphore(mDevice, semaphore, nullptr);
++        return VK_NULL_HANDLE;
++    }
++    mLuzFences.emplace(fence, semaphore);
++    return semaphore;
++}
++
++bool VkEmulation::luzInitCommandsLocked() {
++    if (mLuzCommandPool != VK_NULL_HANDLE) {
++        return true;
++    }
++    auto vk = mDvk;
++    const VkCommandPoolCreateInfo poolCi = {
++        .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
++        .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
++        .queueFamilyIndex = mQueueFamilyIndex,
++    };
++    if (vk->vkCreateCommandPool(mDevice, &poolCi, nullptr, &mLuzCommandPool) != VK_SUCCESS) {
++        mLuzCommandPool = VK_NULL_HANDLE;
++        return false;
++    }
++    const VkCommandBufferAllocateInfo allocateInfo = {
++        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
++        .commandPool = mLuzCommandPool,
++        .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
++        .commandBufferCount = kLuzCommandBuffers,
++    };
++    const VkFenceCreateInfo fenceCi = {
++        .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
++        .flags = VK_FENCE_CREATE_SIGNALED_BIT,
++    };
++    bool ok = vk->vkAllocateCommandBuffers(mDevice, &allocateInfo, mLuzCommandBuffers) ==
++              VK_SUCCESS;
++    for (uint32_t i = 0; ok && i < kLuzCommandBuffers; ++i) {
++        ok = vk->vkCreateFence(mDevice, &fenceCi, nullptr, &mLuzSubmitFences[i]) == VK_SUCCESS;
++    }
++    if (!ok) {
++        luzDestroyLocked();
++    }
++    return ok;
++}
++
++static VkImageMemoryBarrier luzBarrier(VkImage image, VkAccessFlags srcAccess,
++                                       VkAccessFlags dstAccess, VkImageLayout oldLayout,
++                                       VkImageLayout newLayout, uint32_t srcFamily,
++                                       uint32_t dstFamily) {
++    return VkImageMemoryBarrier{
++        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
++        .srcAccessMask = srcAccess,
++        .dstAccessMask = dstAccess,
++        .oldLayout = oldLayout,
++        .newLayout = newLayout,
++        .srcQueueFamilyIndex = srcFamily,
++        .dstQueueFamilyIndex = dstFamily,
++        .image = image,
++        .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
++    };
++}
++
++bool VkEmulation::luzCopyColorBufferToShared(uint32_t colorBufferHandle, void* texture,
++                                             uint32_t width, uint32_t height, void* fence,
++                                             uint64_t value) {
++    if (!mLuzSharedFrames || !texture || !fence || !width || !height) {
++        return false;
++    }
++    std::lock_guard<std::mutex> lock(mMutex);
++    auto vk = mDvk;
++    auto colorBuffer = gfxstream::base::find(mColorBuffers, colorBufferHandle);
++    if (!colorBuffer || !colorBuffer->image) {
++        return false;
++    }
++    LuzSharedImage* shared = luzImportImageLocked(texture, width, height);
++    const VkSemaphore semaphore = luzImportFenceLocked(fence);
++    if (!shared || semaphore == VK_NULL_HANDLE || !luzInitCommandsLocked()) {
++        return false;
++    }
++
++    // The ring of command buffers: the one reused now was submitted kLuzCommandBuffers frames
++    // ago, so its fence is normally signalled already.
++    const uint32_t index = mLuzNext++ % kLuzCommandBuffers;
++    VkCommandBuffer commandBuffer = mLuzCommandBuffers[index];
++    VkFence submitFence = mLuzSubmitFences[index];
++    vk->vkWaitForFences(mDevice, 1, &submitFence, VK_TRUE, UINT64_MAX);
++    vk->vkResetFences(mDevice, 1, &submitFence);
++    vk->vkResetCommandBuffer(commandBuffer, 0);
++
++    const VkCommandBufferBeginInfo beginInfo = {
++        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
++        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
++    };
++    vk->vkBeginCommandBuffer(commandBuffer, &beginInfo);
++
++    // Same layout handling as readColorBufferToBytesLocked(): never transition from UNDEFINED.
++    if (colorBuffer->currentLayout == VK_IMAGE_LAYOUT_UNDEFINED) {
++        colorBuffer->currentLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
++    }
++    const VkImageLayout sourceLayout = colorBuffer->currentLayout;
++    const VkImageMemoryBarrier before[2] = {
++        luzBarrier(colorBuffer->image, VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
++                   sourceLayout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_QUEUE_FAMILY_IGNORED,
++                   VK_QUEUE_FAMILY_IGNORED),
++        // The texture comes from D3D11: acquire it, its old contents are discarded.
++        luzBarrier(shared->image, 0, VK_ACCESS_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
++                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_QUEUE_FAMILY_EXTERNAL,
++                   mQueueFamilyIndex),
++    };
++    vk->vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
++                             VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 2, before);
++
++    const VkExtent3D extent = colorBuffer->imageCreateInfoShallow.extent;
++    if (colorBuffer->imageCreateInfoShallow.format == VK_FORMAT_R8G8B8A8_UNORM &&
++        extent.width == width && extent.height == height) {
++        const VkImageCopy region = {
++            .srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
++            .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
++            .extent = {width, height, 1},
++        };
++        vk->vkCmdCopyImage(commandBuffer, colorBuffer->image,
++                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, shared->image,
++                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
++    } else {
++        // Another format (BGRA) or size: the blit converts.
++        const VkImageBlit region = {
++            .srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
++            .srcOffsets = {{0, 0, 0},
++                           {static_cast<int32_t>(extent.width),
++                            static_cast<int32_t>(extent.height), 1}},
++            .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
++            .dstOffsets = {{0, 0, 0},
++                           {static_cast<int32_t>(width), static_cast<int32_t>(height), 1}},
++        };
++        vk->vkCmdBlitImage(commandBuffer, colorBuffer->image,
++                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, shared->image,
++                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region, VK_FILTER_NEAREST);
++    }
++
++    const VkImageMemoryBarrier after[2] = {
++        luzBarrier(colorBuffer->image, VK_ACCESS_TRANSFER_READ_BIT, 0,
++                   VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, sourceLayout, VK_QUEUE_FAMILY_IGNORED,
++                   VK_QUEUE_FAMILY_IGNORED),
++        // Hand the texture back to D3D11.
++        luzBarrier(shared->image, VK_ACCESS_TRANSFER_WRITE_BIT, 0,
++                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
++                   mQueueFamilyIndex, VK_QUEUE_FAMILY_EXTERNAL),
++    };
++    vk->vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
++                             VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 2,
++                             after);
++    vk->vkEndCommandBuffer(commandBuffer);
++
++    const VkTimelineSemaphoreSubmitInfoKHR timelineInfo = {
++        .sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO_KHR,
++        .signalSemaphoreValueCount = 1,
++        .pSignalSemaphoreValues = &value,
++    };
++    const VkSubmitInfo submitInfo = {
++        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
++        .pNext = &timelineInfo,
++        .commandBufferCount = 1,
++        .pCommandBuffers = &commandBuffer,
++        .signalSemaphoreCount = 1,
++        .pSignalSemaphores = &semaphore,
++    };
++    VkResult result;
++    {
++        gfxstream::base::AutoLock queueLock(*mQueueLock);
++        result = vk->vkQueueSubmit(mQueue, 1, &submitInfo, submitFence);
++    }
++    if (result != VK_SUCCESS) {
++        GFXSTREAM_ERROR("Luzarix shared frames: vkQueueSubmit failed (%d).", result);
++        return false;
++    }
++    return true;
++}
++
++void VkEmulation::luzReleaseShared(void* handle) {
++    std::lock_guard<std::mutex> lock(mMutex);
++    luzReleaseLocked(handle);
++}
++
++void VkEmulation::luzReleaseLocked(void* handle) {
++    auto vk = mDvk;
++    if (!vk) {
++        return;
++    }
++    auto image = mLuzImages.find(handle);
++    auto fence = mLuzFences.find(handle);
++    if (image == mLuzImages.end() && fence == mLuzFences.end()) {
++        return;
++    }
++    // Pending copies may still use the texture or the fence.
++    if (mLuzCommandPool != VK_NULL_HANDLE) {
++        vk->vkWaitForFences(mDevice, kLuzCommandBuffers, mLuzSubmitFences, VK_TRUE, UINT64_MAX);
++    }
++    if (image != mLuzImages.end()) {
++        vk->vkDestroyImage(mDevice, image->second.image, nullptr);
++        vk->vkFreeMemory(mDevice, image->second.memory, nullptr);
++        mLuzImages.erase(image);
++    }
++    if (fence != mLuzFences.end()) {
++        vk->vkDestroySemaphore(mDevice, fence->second, nullptr);
++        mLuzFences.erase(fence);
++    }
++}
++
++void VkEmulation::luzDestroyLocked() {
++    auto vk = mDvk;
++    if (mLuzCommandPool != VK_NULL_HANDLE) {
++        for (VkFence& fence : mLuzSubmitFences) {
++            if (fence != VK_NULL_HANDLE) {
++                vk->vkWaitForFences(mDevice, 1, &fence, VK_TRUE, UINT64_MAX);
++                vk->vkDestroyFence(mDevice, fence, nullptr);
++                fence = VK_NULL_HANDLE;
++            }
++        }
++    }
++    for (auto& [handle, shared] : mLuzImages) {
++        vk->vkDestroyImage(mDevice, shared.image, nullptr);
++        vk->vkFreeMemory(mDevice, shared.memory, nullptr);
++    }
++    mLuzImages.clear();
++    for (auto& [handle, semaphore] : mLuzFences) {
++        vk->vkDestroySemaphore(mDevice, semaphore, nullptr);
++    }
++    mLuzFences.clear();
++    if (mLuzCommandPool != VK_NULL_HANDLE) {
++        vk->vkDestroyCommandPool(mDevice, mLuzCommandPool, nullptr);
++        mLuzCommandPool = VK_NULL_HANDLE;
++    }
++}
++
++#else  // !_WIN32
++
++bool VkEmulation::luzCopyColorBufferToShared(uint32_t, void*, uint32_t, uint32_t, void*,
++                                             uint64_t) {
++    return false;
++}
++
++void VkEmulation::luzReleaseShared(void*) {}
++
++void VkEmulation::luzDestroyLocked() {}
++
++#endif  // _WIN32
++
++}  // namespace vk
++}  // namespace host
++}  // namespace gfxstream

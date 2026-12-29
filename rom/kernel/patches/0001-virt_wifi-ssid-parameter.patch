@@ -1,0 +1,72 @@
+From: Luzarix Emulator
+Subject: [PATCH] virt_wifi: SSID as a module parameter
+
+The wrapper offers one network, named "VirtWifi" in the source. A board that gives each device its own network
+name sets it when the module is loaded (`ssid=`, 1 to 32 bytes; the default stays "VirtWifi"), so the module is
+used as built and signed.
+
+SPDX-License-Identifier: GPL-2.0-only
+---
+--- a/drivers/net/wireless/virtual/virt_wifi.c
++++ b/drivers/net/wireless/virtual/virt_wifi.c
+@@ -136,28 +136,27 @@
+ /* Assigned at module init. Guaranteed locally-administered and unicast. */
+ static u8 fake_router_bssid[ETH_ALEN] __ro_after_init = {};
+ 
+-#define VIRT_WIFI_SSID "VirtWifi"
+-#define VIRT_WIFI_SSID_LEN 8
++/* The name of the one network the wrapper offers; set when the module is loaded. */
++static char virt_wifi_ssid[IEEE80211_MAX_SSID_LEN + 1] = "VirtWifi";
++module_param_string(ssid, virt_wifi_ssid, sizeof(virt_wifi_ssid), 0444);
++MODULE_PARM_DESC(ssid, "SSID of the network the wrapper offers (1 to 32 bytes, default VirtWifi)");
+ 
+ static void virt_wifi_inform_bss(struct wiphy *wiphy)
+ {
+ 	u64 tsf = div_u64(ktime_get_boottime_ns(), 1000);
+ 	struct cfg80211_bss *informed_bss;
+-	static const struct {
+-		u8 tag;
+-		u8 len;
+-		u8 ssid[8];
+-	} __packed ssid = {
+-		.tag = WLAN_EID_SSID,
+-		.len = VIRT_WIFI_SSID_LEN,
+-		.ssid = VIRT_WIFI_SSID,
+-	};
++	size_t ssid_len = strlen(virt_wifi_ssid);
++	u8 ssid[2 + IEEE80211_MAX_SSID_LEN];
++
++	ssid[0] = WLAN_EID_SSID;
++	ssid[1] = ssid_len;
++	memcpy(ssid + 2, virt_wifi_ssid, ssid_len);
+ 
+ 	informed_bss = cfg80211_inform_bss(wiphy, &channel_5ghz,
+ 					   CFG80211_BSS_FTYPE_PRESP,
+ 					   fake_router_bssid, tsf,
+ 					   WLAN_CAPABILITY_ESS, 0,
+-					   (void *)&ssid, sizeof(ssid),
++					   ssid, 2 + ssid_len,
+ 					   DBM_TO_MBM(-50), GFP_KERNEL);
+ 	cfg80211_put_bss(wiphy, informed_bss);
+ }
+@@ -263,8 +262,8 @@
+ 		container_of(work, struct virt_wifi_netdev_priv, connect.work);
+ 	u8 *requested_bss = priv->connect_requested_bss;
+ 	bool right_addr = ether_addr_equal(requested_bss, fake_router_bssid);
+-	bool right_ssid = priv->connect_requested_ssid_len == VIRT_WIFI_SSID_LEN &&
+-			  !memcmp(priv->connect_requested_ssid, VIRT_WIFI_SSID,
++	bool right_ssid = priv->connect_requested_ssid_len == strlen(virt_wifi_ssid) &&
++			  !memcmp(priv->connect_requested_ssid, virt_wifi_ssid,
+ 				  priv->connect_requested_ssid_len);
+ 	u16 status = WLAN_STATUS_SUCCESS;
+ 
+@@ -670,6 +669,9 @@
+ {
+ 	int err;
+ 
++	if (!virt_wifi_ssid[0])
++		return -EINVAL;
++
+ 	/* Guaranteed to be locally-administered and not multicast. */
+ 	eth_random_addr(fake_router_bssid);
+ 

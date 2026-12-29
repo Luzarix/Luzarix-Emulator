@@ -1,0 +1,4 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+# Root is switched off in this device's configuration (`root: false`). This file stands in the place of
+# /system/xbin/su until the device starts with root on.

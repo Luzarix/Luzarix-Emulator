@@ -1,0 +1,453 @@
+From 5dbb53fba989f7eeb5264ec12bc051fdafe48adb Mon Sep 17 00:00:00 2001
+From: The Luzarix Authors <noreply@luzarix.invalid>
+Date: Thu, 24 Dec 2026 23:32:26 +0200
+Subject: [PATCH] Luzarix 0027: an operation of a named pipe ends before its
+ buffer is freed (Windows)
+
+A device stopped for a save left its overlapped read in progress while the buffer and the OVERLAPPED were freed: the next
+frame for the guest was written into freed memory, and the process of the net device ended itself during the save. The
+input threads of the virtio console and a write of vsock in progress were stopped the same way.
+
+OverlappedWrapper cancels its operation and waits for its end when it is dropped, and read_overlapped_blocking ends its
+read on an exit. What comes to a stopped device stays in the pipe and is read after the resume.
+---
+ base/src/sys/windows/named_pipes.rs           | 220 ++++++++++++++----
+ .../src/vhost_user/sys/windows.rs             |  68 ++++++
+ .../src/sys/windows/vsock.rs                  |   5 +-
+ 3 files changed, 248 insertions(+), 45 deletions(-)
+
+diff --git a/base/src/sys/windows/named_pipes.rs b/base/src/sys/windows/named_pipes.rs
+index 698c7fe..0026e8d 100644
+--- a/base/src/sys/windows/named_pipes.rs
++++ b/base/src/sys/windows/named_pipes.rs
+@@ -14,6 +14,7 @@ use std::sync::atomic::AtomicBool;
+ use std::sync::atomic::AtomicUsize;
+ use std::sync::atomic::Ordering;
+ use std::sync::Arc;
++use std::time::Duration;
+ 
+ use serde::Deserialize;
+ use serde::Serialize;
+@@ -35,6 +36,7 @@ use winapi::um::fileapi::FlushFileBuffers;
+ use winapi::um::handleapi::INVALID_HANDLE_VALUE;
+ use winapi::um::ioapiset::CancelIoEx;
+ use winapi::um::ioapiset::GetOverlappedResult;
++use winapi::um::ioapiset::GetOverlappedResultEx;
+ use winapi::um::minwinbase::OVERLAPPED;
+ use winapi::um::namedpipeapi::ConnectNamedPipe;
+ use winapi::um::namedpipeapi::DisconnectNamedPipe;
+@@ -59,6 +61,7 @@ use crate::descriptor::AsRawDescriptor;
+ use crate::descriptor::FromRawDescriptor;
+ use crate::descriptor::IntoRawDescriptor;
+ use crate::descriptor::SafeDescriptor;
++use crate::error;
+ use crate::Event;
+ use crate::EventToken;
+ use crate::WaitContext;
+@@ -121,9 +124,51 @@ pub struct OverlappedWrapper {
+     // be notified when a read or write overlapped operation has completed.
+     h_event: Option<Event>,
+     in_use: bool,
++    // Luzarix: the pipe of the last operation.
++    pipe: Option<PipeHandle>,
+ }
+ 
++/// Luzarix: the handle of a pipe that belongs to somebody else.
++#[derive(Clone, Copy)]
++struct PipeHandle(RawDescriptor);
++
++// SAFETY: as for `BoxedOverlapped`: a `HANDLE` may be used by any thread.
++unsafe impl Send for PipeHandle {}
++
++// SAFETY: as above.
++unsafe impl Sync for PipeHandle {}
++
++/// Luzarix: how long a cancelled operation may take to end.
++const CANCEL_LIMIT_MS: DWORD = 1000;
++
++/// Luzarix: `OVERLAPPED::Internal` of an operation in progress.
++const STATUS_PENDING: usize = 0x103;
++
+ impl OverlappedWrapper {
++    /// Luzarix: whether the kernel still holds the structure and the buffer of an operation.
++    fn is_pending(&self) -> bool {
++        // SAFETY: the structure is alive; the kernel may write the field at any moment, hence the volatile read.
++        let status = unsafe { ptr::read_volatile(&self.overlapped.0.Internal) };
++        self.pipe.is_some() && status == STATUS_PENDING
++    }
++
++    /// Luzarix: ends the operation in progress, if there is one: afterwards the kernel no longer writes to the buffer.
++    /// Its result is there to be taken: an error, or the size when the operation was quicker. `false` when it could not
++    /// be ended, which takes a pipe that was closed here while a clone of it is open.
++    fn cancel(&mut self) -> bool {
++        let Some(PipeHandle(pipe)) = self.pipe.filter(|_| self.is_pending()) else {
++            return true;
++        };
++        let mut size = 0;
++        // SAFETY: the structure outlives both calls, and with it given only its own operation is cancelled, whatever the
++        // handle names by now.
++        unsafe {
++            CancelIoEx(pipe, &mut *self.overlapped.0);
++            GetOverlappedResultEx(pipe, &mut *self.overlapped.0, &mut size, CANCEL_LIMIT_MS, FALSE);
++        }
++        !self.is_pending()
++    }
++
+     pub fn get_h_event_ref(&self) -> Option<&Event> {
+         self.h_event.as_ref()
+     }
+@@ -155,10 +200,22 @@ impl OverlappedWrapper {
+             overlapped: BoxedOverlapped(Box::new(overlapped)),
+             h_event,
+             in_use: false,
++            pipe: None,
+         })
+     }
+ }
+ 
++/// Luzarix: the kernel writes to the structure and to the buffer when an operation ends, so an operation ends before
++/// they are freed. The buffer therefore has to outlive the wrapper.
++impl Drop for OverlappedWrapper {
++    fn drop(&mut self) {
++        if !self.cancel() {
++            error!("an operation of a named pipe outlives its owner");
++            mem::forget(mem::replace(&mut self.overlapped.0, Box::default()));
++        }
++    }
++}
++
+ pub trait WriteOverlapped {
+     /// Perform an overlapped write operation with the specified buffer and overlapped wrapper.
+     /// If successful, the write operation will complete asynchronously, and
+@@ -628,14 +685,20 @@ impl PipeConnection {
+             ));
+         }
+         overlapped_wrapper.in_use = true;
++        overlapped_wrapper.pipe = Some(PipeHandle(self.handle.as_raw_descriptor()));
+ 
+-        PipeConnection::read_internal(
++        let started = PipeConnection::read_internal(
+             &self.handle,
+             self.blocking_mode,
+             buf,
+             Some(&mut overlapped_wrapper.overlapped.0),
+-        )?;
+-        Ok(())
++        );
++        if started.is_err() {
++            // Luzarix: an operation that did not start never ends.
++            overlapped_wrapper.in_use = false;
++            overlapped_wrapper.pipe = None;
++        }
++        started.map(|_| ())
+     }
+ 
+     /// Helper for `read_overlapped` and `read`
+@@ -685,20 +748,24 @@ impl PipeConnection {
+         overlapped_wrapper: &mut OverlappedWrapper,
+         exit_event: &Event,
+     ) -> Result<()> {
+-        // SAFETY:
+-        // Safe because we are providing a valid buffer slice and also providing a valid
+-        // overlapped struct.
+-        match unsafe { self.read_overlapped(buf, overlapped_wrapper) } {
+-            Err(e) => Err(e),
+-            Ok(()) => Ok(()),
+-        }?;
+-
+-        #[derive(EventToken)]
++        #[derive(EventToken, PartialEq)]
+         enum Token {
+             ReadOverlapped,
+             Exit,
+         }
+ 
++        let interrupted = || {
++            std::io::Error::new(
++                std::io::ErrorKind::Interrupted,
++                "IO canceled on exit request",
++            )
++        };
++        // Luzarix: after an exit nothing is read: what is in the pipe stays there for the next reader.
++        let exit_ctx = WaitContext::build_with(&[(exit_event, Token::Exit)])?;
++        if !exit_ctx.wait_timeout(Duration::ZERO)?.is_empty() {
++            return Err(interrupted());
++        }
++
+         let wait_ctx = WaitContext::build_with(&[
+             (
+                 overlapped_wrapper.get_h_event_ref().unwrap(),
+@@ -707,29 +774,31 @@ impl PipeConnection {
+             (exit_event, Token::Exit),
+         ])?;
+ 
+-        let events = wait_ctx.wait()?;
+-        for event in events {
+-            match event.token {
+-                Token::ReadOverlapped => {
+-                    let size_read_in_bytes =
+-                        self.get_overlapped_result(overlapped_wrapper)? as usize;
+-
+-                    // If this error shows, most likely the overlapped named pipe was set up
+-                    // incorrectly.
+-                    if size_read_in_bytes != buf.len() {
+-                        return Err(std::io::Error::new(
+-                            std::io::ErrorKind::UnexpectedEof,
+-                            "Short read",
+-                        ));
+-                    }
+-                }
+-                Token::Exit => {
+-                    return Err(std::io::Error::new(
+-                        std::io::ErrorKind::Interrupted,
+-                        "IO canceled on exit request",
+-                    ));
+-                }
+-            }
++        // SAFETY:
++        // Safe because we are providing a valid buffer slice and also providing a valid
++        // overlapped struct.
++        match unsafe { self.read_overlapped(buf, overlapped_wrapper) } {
++            Err(e) => Err(e),
++            Ok(()) => Ok(()),
++        }?;
++
++        // Luzarix: `buf` is the caller's again after this call, so the read ends here in every case. One that was quicker
++        // than the exit counts: its bytes are nowhere else.
++        let events = wait_ctx.wait();
++        overlapped_wrapper.cancel();
++        let exit = events?.iter().any(|event| event.token == Token::Exit);
++        let size_read_in_bytes = match self.get_overlapped_result(overlapped_wrapper) {
++            Err(_) if exit => return Err(interrupted()),
++            result => result? as usize,
++        };
++
++        // If this error shows, most likely the overlapped named pipe was set up
++        // incorrectly.
++        if size_read_in_bytes != buf.len() {
++            return Err(std::io::Error::new(
++                std::io::ErrorKind::UnexpectedEof,
++                "Short read",
++            ));
+         }
+ 
+         Ok(())
+@@ -793,13 +862,19 @@ impl PipeConnection {
+             ));
+         }
+         overlapped_wrapper.in_use = true;
++        overlapped_wrapper.pipe = Some(PipeHandle(self.handle.as_raw_descriptor()));
+ 
+-        PipeConnection::write_internal(
++        let started = PipeConnection::write_internal(
+             &self.handle,
+             buf,
+             Some(&mut overlapped_wrapper.overlapped.0),
+-        )?;
+-        Ok(())
++        );
++        if started.is_err() {
++            // Luzarix: an operation that did not start never ends.
++            overlapped_wrapper.in_use = false;
++            overlapped_wrapper.pipe = None;
++        }
++        started.map(|_| ())
+     }
+ 
+     /// Helper for `write_overlapped` and `write`.
+@@ -910,11 +985,6 @@ impl PipeConnection {
+         // SAFETY:
+         // Safe because the handle is valid and we're checking the return
+         // code according to the documentation
+-        //
+-        // TODO(b/279669296) this safety statement is incomplete, and as such incorrect in one case:
+-        //      overlapped_wrapper must live until the overlapped operation is complete; however,
+-        //      if should_block is false, nothing guarantees that lifetime and so overlapped_wrapper
+-        //      could be freed while the operation is still running.
+         unsafe {
+             let success_flag = ConnectNamedPipe(
+                 self.as_raw_descriptor(),
+@@ -934,6 +1004,8 @@ impl PipeConnection {
+                         Ok(())
+                     }
+                     ERROR_IO_PENDING => {
++                        // Luzarix: `overlapped_wrapper` ends the operation when it is dropped.
++                        overlapped_wrapper.pipe = Some(PipeHandle(self.as_raw_descriptor()));
+                         if should_block {
+                             overlapped_wrapper.get_h_event_ref().unwrap().wait()?;
+                         }
+@@ -1547,6 +1619,68 @@ mod tests {
+         assert!(res.is_ok());
+     }
+ 
++    fn overlapped_pair() -> (PipeConnection, PipeConnection) {
++        let name = generate_pipe_name();
++        let (framing, blocking) = (FramingMode::Byte, BlockingMode::Wait);
++        let server = create_server_pipe(&name, &framing, &blocking, 0, 1000, true).unwrap();
++        let client = create_client_pipe(&name, &framing, &blocking, true).unwrap();
++        (server, client)
++    }
++
++    /// Luzarix: an operation left in progress used to write to the freed buffer and structure.
++    #[test]
++    fn a_dropped_operation_leaves_the_data_in_the_pipe() {
++        let (server, mut client) = overlapped_pair();
++        let mut buf = [0u8; 4];
++        let mut wrapper = OverlappedWrapper::new(/* include_event= */ true).unwrap();
++        // SAFETY: `buf` outlives `wrapper`, which ends the operation.
++        unsafe { client.read_overlapped(&mut buf, &mut wrapper) }.unwrap();
++        drop(wrapper);
++        server.write(&[1u8, 2, 3, 4]).unwrap();
++        assert_eq!(client.get_available_byte_count().unwrap(), 4);
++        assert_eq!(buf, [0; 4]);
++    }
++
++    #[test]
++    fn an_interrupted_read_leaves_the_data_in_the_pipe() {
++        let (server, mut client) = overlapped_pair();
++        let exit = Event::new().unwrap();
++        let mut wrapper = OverlappedWrapper::new(/* include_event= */ true).unwrap();
++        let mut buf = [0u8; 4];
++        let reader = std::thread::scope(|scope| {
++            let read = scope.spawn(|| client.read_overlapped_blocking(&mut buf, &mut wrapper, &exit));
++            std::thread::sleep(Duration::from_millis(100));
++            exit.signal().unwrap();
++            read.join().unwrap()
++        });
++        assert_eq!(reader.unwrap_err().kind(), io::ErrorKind::Interrupted);
++        server.write(&[1u8, 2, 3, 4]).unwrap();
++        assert_eq!(client.get_available_byte_count().unwrap(), 4);
++
++        // The exit stays asked for, and nothing more is read.
++        let again = client.read_overlapped_blocking(&mut buf, &mut wrapper, &exit);
++        assert_eq!(again.unwrap_err().kind(), io::ErrorKind::Interrupted);
++        assert_eq!(client.get_available_byte_count().unwrap(), 4);
++
++        exit.reset().unwrap();
++        client.read_overlapped_blocking(&mut buf, &mut wrapper, &exit).unwrap();
++        assert_eq!(buf, [1, 2, 3, 4]);
++    }
++
++    #[test]
++    fn an_operation_that_did_not_start_is_not_waited_for() {
++        let (server, mut client) = overlapped_pair();
++        drop(server);
++        let mut buf = [0u8; 4];
++        let mut wrapper = OverlappedWrapper::new(/* include_event= */ true).unwrap();
++        for _ in 0..2 {
++            // SAFETY: `buf` outlives `wrapper`.
++            let read = unsafe { client.read_overlapped(&mut buf, &mut wrapper) };
++            assert_eq!(read.unwrap_err().kind(), io::ErrorKind::BrokenPipe);
++        }
++        assert!(!wrapper.is_pending());
++    }
++
+     fn generate_pipe_name() -> String {
+         format!(r"\\.\pipe\test-ipc-pipe-name.rand{}", rand::random::<u64>())
+     }
+diff --git a/devices/device_virtio_net/src/vhost_user/sys/windows.rs b/devices/device_virtio_net/src/vhost_user/sys/windows.rs
+index cd182be..bcff7bb 100644
+--- a/devices/device_virtio_net/src/vhost_user/sys/windows.rs
++++ b/devices/device_virtio_net/src/vhost_user/sys/windows.rs
+@@ -152,6 +152,8 @@ async fn run_rx_queue<T: TapT>(
+         }
+     }
+ 
++    // Luzarix: ends the read in progress while `rx_buf` is there; the next frame stays in the pipe.
++    drop(overlapped_wrapper);
+     queue
+ }
+ 
+@@ -329,3 +331,69 @@ pub fn start_device(opts: Options) -> anyhow::Result<()> {
+     .context("run_until error")?
+     .context("run_handler error")
+ }
++
++#[cfg(all(test, feature = "slirp"))]
++mod tests {
++    use std::time::Duration;
++
++    use base::named_pipes;
++    use base::named_pipes::BlockingMode;
++    use base::named_pipes::FramingMode;
++    use cros_async::TimerAsync;
++    use devices::virtio::Interrupt;
++    use devices::virtio::QueueConfig;
++    use vm_memory::GuestAddress;
++
++    use super::*;
++
++    const DESCRIPTORS: u64 = 0;
++    const AVAILABLE: u64 = 0x1000;
++    const USED: u64 = 0x2000;
++    const BUFFER: u64 = 0x3000;
++    const WRITABLE: u16 = 2;
++
++    /// A receive queue in which the guest has one buffer ready.
++    fn receive_queue(mem: &GuestMemory) -> Queue {
++        let write = |at: u64, value: u16| mem.write_obj_at_addr(value, GuestAddress(at)).unwrap();
++        mem.write_obj_at_addr(BUFFER, GuestAddress(DESCRIPTORS)).unwrap();
++        mem.write_obj_at_addr(0x800u32, GuestAddress(DESCRIPTORS + 8)).unwrap();
++        write(DESCRIPTORS + 12, WRITABLE);
++        write(AVAILABLE + 2, 1);
++        let mut config = QueueConfig::new(16, 0);
++        config.set_desc_table(GuestAddress(DESCRIPTORS));
++        config.set_avail_ring(GuestAddress(AVAILABLE));
++        config.set_used_ring(GuestAddress(USED));
++        config.set_ready(true);
++        config.activate(mem, Event::new().unwrap(), Interrupt::new_for_test()).unwrap()
++    }
++
++    /// Luzarix: the read left in progress by the stopped queue used to take the next frame into freed memory, which ended
++    /// the process when the machine was saved.
++    #[test]
++    fn a_frame_that_comes_to_a_stopped_queue_reaches_the_guest_later() {
++        let name = format!(r"\\.\pipe\luzarix-net-test-{}", std::process::id());
++        let (framing, blocking) = (FramingMode::Message, BlockingMode::Wait);
++        let stack =
++            named_pipes::create_server_pipe(&name, &framing, &blocking, 0, 0x4000, true).unwrap();
++        let guest = named_pipes::create_client_pipe(&name, &framing, &blocking, true).unwrap();
++        let ex = Executor::new().unwrap();
++        NET_EXECUTOR.with(|net_ex| net_ex.set(ex.clone()).ok().unwrap());
++        let mut backend = NetBackend::<Slirp>::new_slirp(guest, Event::new().unwrap()).unwrap();
++        let mem = GuestMemory::new(&[(GuestAddress(0), 0x10000)]).unwrap();
++        let used = || mem.read_obj_from_addr::<u16>(GuestAddress(USED + 2)).unwrap();
++        let turn = || ex.run_until(TimerAsync::sleep(&ex, Duration::from_millis(100))).unwrap();
++
++        backend.start_queue(0, receive_queue(&mem), mem.clone()).unwrap();
++        turn().unwrap();
++        let queue = backend.stop_queue(0).unwrap();
++        stack.write(&[7u8; 60]).unwrap();
++        turn().unwrap();
++        assert_eq!(used(), 0);
++
++        backend.start_queue(0, queue, mem.clone()).unwrap();
++        turn().unwrap();
++        assert_eq!(used(), 1);
++        assert_eq!(mem.read_obj_from_addr::<[u8; 60]>(GuestAddress(BUFFER)).unwrap(), [7; 60]);
++        backend.stop_queue(0).unwrap();
++    }
++}
+diff --git a/devices/device_virtio_vsock/src/sys/windows/vsock.rs b/devices/device_virtio_vsock/src/sys/windows/vsock.rs
+index 4f33430..eab68bc 100644
+--- a/devices/device_virtio_vsock/src/sys/windows/vsock.rs
++++ b/devices/device_virtio_vsock/src/sys/windows/vsock.rs
+@@ -375,12 +375,13 @@ struct VsockConnection {
+     // The guest port.
+     guest_port: Le32,
+ 
+-    // The actual named (asynchronous) pipe connection.
+-    pipe: PipeConnection,
+     // The overlapped struct contains an event object for the named pipe.
+     // This lets us select() on the pipes by waiting on the events.
+     // This is for Reads only.
++    // Luzarix: dropped first: that ends the read in progress, which needs the pipe and the buffer.
+     overlapped: Box<OverlappedWrapper>,
++    // The actual named (asynchronous) pipe connection.
++    pipe: PipeConnection,
+     // Read buffer for the named pipes. These are needed because reads complete
+     // asynchronously.
+     buffer: Box<[u8; TEMP_READ_BUF_SIZE_BYTES]>,
+-- 
+2.54.0.windows.1
+

@@ -1,0 +1,22 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "luz-library"
+description = "The luzd service's library: data folders, device records, images, ADB ports, settings."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+getrandom.workspace = true
+luz-api.workspace = true
+luz-config.workspace = true
+luz-control.workspace = true
+luz-platform.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

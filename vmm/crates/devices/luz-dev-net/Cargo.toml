@@ -1,0 +1,13 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "luz-dev-net"
+description = "virtio-net (CSUM, TSO, MRG_RXBUF) to the host network stack."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,40 @@
+From 9527526c3b05299caf1f8d3b43163e81ffaa6afa Mon Sep 17 00:00:00 2001
+From: The Luzarix Authors <noreply@luzarix.invalid>
+Date: Wed, 23 Dec 2026 23:27:22 +0200
+Subject: [PATCH] Luzarix 0019: input devices described by a file take their
+ events from a pipe (Windows)
+
+`--input custom[path=\\.\pipe\...,config-path=...]` was accepted and ignored on Windows. The gamepad of the board uses it.
+---
+ src/sys/windows.rs | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+
+diff --git a/src/sys/windows.rs b/src/sys/windows.rs
+index d5326fe..035df71 100644
+--- a/src/sys/windows.rs
++++ b/src/sys/windows.rs
+@@ -747,6 +747,21 @@ fn create_virtio_input_event_devices(
+                 .exit_context(Exit::InputDeviceNew, "failed to set up input device")?;
+                 devs.push(("keyboard", VirtioDeviceStub { dev: Box::new(dev), jail: None }));
+             }
++            // Luzarix: a device described by a file (the gamepad), its events from a pipe.
++            InputDeviceOption::Custom { path, config_path }
++                if path.to_string_lossy().starts_with(r"\\.\pipe\") =>
++            {
++                // The runtime pack knows this ability of the program by these words (`input_from_file`).
++                info!("the input device of {} takes its events from a pipe", config_path.display());
++                let dev = virtio::input::new_custom(
++                    devs.len() as u32 + 100,
++                    external_input_channel(path)?,
++                    config_path.clone(),
++                    virtio::base_features(cfg.protection_type),
++                )
++                .exit_context(Exit::InputDeviceNew, "failed to set up input device")?;
++                devs.push(("custom", VirtioDeviceStub { dev: Box::new(dev), jail: None }));
++            }
+             InputDeviceOption::MultiTouch {
+                 width,
+                 height,
+-- 
+2.54.0.windows.1
+

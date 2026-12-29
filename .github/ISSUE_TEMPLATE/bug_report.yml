@@ -1,0 +1,48 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+name: Problem
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Please leave out passwords, proxies, access tokens and personal data of your devices.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: What you did, what you expected and what you see instead. A screenshot helps.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to see it again
+      placeholder: |
+        1. Create a device with …
+        2. Start it and open …
+  - type: input
+    id: version
+    attributes:
+      label: Version of Luzarix Emulator
+      description: "`luzctl --version`, or the name of the installer"
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Windows version, processor and graphics card
+      placeholder: Windows 11 25H2, Core i5-9400F, GeForce GTX 1660
+    validations:
+      required: true
+  - type: textarea
+    id: check
+    attributes:
+      label: Output of `luzctl host check`
+      render: text
+  - type: markdown
+    attributes:
+      value: >
+        For a device that does not start or ends on its own, the device's menu has "Diagnostic file…". It holds logs of the device:
+        look through it before you attach it.

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright 2026 The Luzarix Authors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- luzarix-ime: the board's input method. Text of any language comes from the host (luzarix-agent `input.text`)
+     and is committed into the focused field; physical keys pass through to the app. No on-screen keyboard: the
+     board's keyboards are physical ones. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.luzarix.ime">
+    <application android:label="@string/name" android:hasCode="true" android:allowBackup="false">
+        <service
+            android:name=".LuzarixIme"
+            android:label="@string/name"
+            android:permission="android.permission.BIND_INPUT_METHOD"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.view.InputMethod" />
+            </intent-filter>
+            <meta-data android:name="android.view.im" android:resource="@xml/method" />
+        </service>
+    </application>
+</manifest>

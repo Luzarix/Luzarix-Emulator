@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright 2026 The Luzarix Authors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- The decoders of the board's codec service (ADR 0041). Android lists the ones the service offers, and reads their limits
+     here. It looks for this file beside `media_codecs.xml`, which stays the image's own. -->
+<MediaCodecs>
+    <Decoders>
+        <MediaCodec name="c2.luzarix.avc.decoder" type="video/avc">
+            <Limit name="size" min="2x2" max="4096x4096" />
+            <Limit name="alignment" value="2x2" />
+            <Limit name="block-size" value="16x16" />
+            <Limit name="block-count" range="1-36864" /> <!-- 4096x2304 -->
+            <Limit name="blocks-per-second" range="1-972000" /> <!-- 3840x2160 at 30, 1920x1080 at 119 -->
+            <Limit name="bitrate" range="1-120000000" />
+            <Limit name="concurrent-instances" max="8" />
+            <Feature name="adaptive-playback" />
+        </MediaCodec>
+        <MediaCodec name="c2.luzarix.hevc.decoder" type="video/hevc">
+            <Limit name="size" min="2x2" max="4096x4096" />
+            <Limit name="alignment" value="2x2" />
+            <Limit name="block-size" value="16x16" />
+            <Limit name="block-count" range="1-36864" /> <!-- 4096x2304 -->
+            <Limit name="blocks-per-second" range="1-972000" /> <!-- 3840x2160 at 30, 1920x1080 at 119 -->
+            <Limit name="bitrate" range="1-120000000" />
+            <Limit name="concurrent-instances" max="8" />
+            <Feature name="adaptive-playback" />
+        </MediaCodec>
+        <MediaCodec name="c2.luzarix.vp9.decoder" type="video/x-vnd.on2.vp9">
+            <Limit name="size" min="2x2" max="4096x4096" />
+            <Limit name="alignment" value="2x2" />
+            <Limit name="block-size" value="16x16" />
+            <Limit name="block-count" range="1-36864" /> <!-- 4096x2304 -->
+            <Limit name="blocks-per-second" range="1-972000" /> <!-- 3840x2160 at 30, 1920x1080 at 119 -->
+            <Limit name="bitrate" range="1-120000000" />
+            <Limit name="concurrent-instances" max="8" />
+            <Feature name="adaptive-playback" />
+        </MediaCodec>
+        <MediaCodec name="c2.luzarix.av1.decoder" type="video/av01">
+            <Limit name="size" min="2x2" max="4096x4096" />
+            <Limit name="alignment" value="2x2" />
+            <Limit name="block-size" value="16x16" />
+            <Limit name="block-count" range="1-36864" /> <!-- 4096x2304 -->
+            <Limit name="blocks-per-second" range="1-972000" /> <!-- 3840x2160 at 30, 1920x1080 at 119 -->
+            <Limit name="bitrate" range="1-120000000" />
+            <Limit name="concurrent-instances" max="8" />
+            <Feature name="adaptive-playback" />
+        </MediaCodec>
+    </Decoders>
+</MediaCodecs>

@@ -1,0 +1,22 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "luz-capture"
+description = "Framebuffer capture and encoders (Media Foundation, VideoToolbox, software)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+luz-frames.workspace = true
+luz-platform.workspace = true
+
+# The WHIP spike (examples/whip_ring.rs) runs on Windows; str0m's DTLS needs a C build of aws-lc elsewhere.
+[target.'cfg(windows)'.dev-dependencies]
+str0m.workspace = true
+ureq.workspace = true
+
+[lints]
+workspace = true

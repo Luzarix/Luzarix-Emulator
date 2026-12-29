@@ -1,0 +1,10 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+# Luzarix board: the codec service, which has videos decoded by the computer (ADR 0041). `androidboot.luzarix.video=on` is set by
+# the runtime of a device whose computer does it; without it the service offers nothing and Android decodes by itself.
+service luzarix-video /vendor/bin/hw/android.hardware.media.c2-default-service ${ro.boot.luzarix.video:-off}
+    class hal
+    user mediacodec
+    group camera drmrpc mediadrm
+    ioprio rt 4
+    task_profiles ProcessCapacityHigh

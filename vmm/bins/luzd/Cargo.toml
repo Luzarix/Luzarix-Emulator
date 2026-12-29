@@ -1,0 +1,28 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "luzd"
+description = "The per-user service of the Luzarix Emulator: devices, images and the local API lea/1."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+build = "../delay_load.rs"
+
+[dependencies]
+luz-api.workspace = true
+luz-library.workspace = true
+luz-platform.workspace = true
+luz-probe.workspace = true
+luz-runner.workspace = true
+luz-server.workspace = true
+luz-stream.workspace = true
+
+[dev-dependencies]
+luz-api-client.workspace = true
+luz-config.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

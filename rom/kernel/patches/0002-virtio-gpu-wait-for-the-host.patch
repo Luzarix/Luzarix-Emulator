@@ -1,0 +1,41 @@
+From: Luzarix Emulator
+Subject: [PATCH] drm/virtio: wait longer for a host that starts its renderer
+
+The driver asks for the capability sets while it is loaded and waits 5 s for each. The virtual machine monitor starts
+the renderer at the first command, and on a busy computer that takes longer (11 s seen). The driver then goes on
+without any capability set until the next boot: SurfaceFlinger finds no EGL configuration and Android never comes up.
+60 s instead, and the same for the display information asked after it.
+
+SPDX-License-Identifier: GPL-2.0-only
+---
+--- a/drivers/gpu/drm/virtio/virtgpu_kms.c
++++ b/drivers/gpu/drm/virtio/virtgpu_kms.c
+@@ -64,6 +64,9 @@
+ 	INIT_WORK(&vgvq->dequeue_work, work_func);
+ }
+ 
++/* A host that starts its renderer now, on a busy computer, answers late. */
++#define VIRTIO_GPU_HOST_START (60 * HZ)
++
+ static void virtio_gpu_get_capsets(struct virtio_gpu_device *vgdev,
+ 				   int num_capsets)
+ {
+@@ -82,7 +85,8 @@
+ 		virtio_gpu_cmd_get_capset_info(vgdev, i);
+ 		virtio_gpu_notify(vgdev);
+ 		ret = wait_event_timeout(vgdev->resp_wq,
+-					 vgdev->capsets[i].id > 0, 5 * HZ);
++					 vgdev->capsets[i].id > 0,
++					 VIRTIO_GPU_HOST_START);
+ 		/*
+ 		 * Capability ids are defined in the virtio-gpu spec and are
+ 		 * between 1 to 63, inclusive.
+@@ -254,7 +258,7 @@
+ 		virtio_gpu_cmd_get_display_info(vgdev);
+ 		virtio_gpu_notify(vgdev);
+ 		wait_event_timeout(vgdev->resp_wq, !vgdev->display_info_pending,
+-				   5 * HZ);
++				   VIRTIO_GPU_HOST_START);
+ 	}
+ 	return 0;
+ 

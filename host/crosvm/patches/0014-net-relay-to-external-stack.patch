@@ -1,0 +1,192 @@
+From 49c39b34776c0382caf8981a8e30ee7068f91a5d Mon Sep 17 00:00:00 2001
+From: The Luzarix Authors <noreply@luzarix.invalid>
+Date: Sat, 19 Dec 2026 22:02:55 +0200
+Subject: [PATCH] Luzarix 0014: the slirp process relays frames to an external
+ network stack (LUZ_NET_PIPE)
+
+When LUZ_NET_PIPE names a named pipe, the run-slirp child does not start
+libslirp: it connects to that pipe in message mode and moves every
+message (the virtio-net header and one Ethernet frame, as on the slirp
+pipe) unchanged in both directions until its shutdown event fires or
+either side goes away. Luzarix runs its own userspace stack per device
+there (luz-net: DHCP, DNS, TCP and UDP through an upstream proxy).
+Without the variable nothing changes.
+---
+ net_util/src/slirp/sys.rs               |   1 +
+ net_util/src/slirp/sys/windows.rs       |   1 +
+ net_util/src/slirp/sys/windows/relay.rs | 119 ++++++++++++++++++++++++
+ src/sys/windows/main.rs                 |  10 ++
+ 4 files changed, 131 insertions(+)
+ create mode 100644 net_util/src/slirp/sys/windows/relay.rs
+
+diff --git a/net_util/src/slirp/sys.rs b/net_util/src/slirp/sys.rs
+index 7d3d928..12cdff8 100644
+--- a/net_util/src/slirp/sys.rs
++++ b/net_util/src/slirp/sys.rs
+@@ -12,4 +12,5 @@ cfg_if::cfg_if! {
+ }
+ 
+ pub use platform::handler;
++pub use platform::relay;
+ pub use platform::Slirp;
+diff --git a/net_util/src/slirp/sys/windows.rs b/net_util/src/slirp/sys/windows.rs
+index 6108ae7..cba8410 100644
+--- a/net_util/src/slirp/sys/windows.rs
++++ b/net_util/src/slirp/sys/windows.rs
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ pub mod handler;
++pub mod relay;
+ 
+ use std::io::Read;
+ use std::io::Result as IoResult;
+diff --git a/net_util/src/slirp/sys/windows/relay.rs b/net_util/src/slirp/sys/windows/relay.rs
+new file mode 100644
+index 0000000..cc3bfee
+--- /dev/null
++++ b/net_util/src/slirp/sys/windows/relay.rs
+@@ -0,0 +1,119 @@
++// Copyright 2026 The Luzarix Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++//! Luzarix: the frames of the net device relayed to an external network stack instead of libslirp.
++//!
++//! When `LUZ_NET_PIPE` names a named pipe, the slirp process connects to it in message mode and moves every message
++//! (a virtio-net header followed by an Ethernet frame, as on the slirp pipe) unchanged in both directions until the
++//! shutdown event fires or either side goes away.
++
++use std::io;
++use std::sync::Arc;
++use std::thread;
++
++use base::info;
++use base::named_pipes;
++use base::named_pipes::BlockingMode;
++use base::named_pipes::FramingMode;
++use base::named_pipes::OverlappedWrapper;
++use base::named_pipes::PipeConnection;
++use base::warn;
++use base::Event;
++use base::EventToken;
++use base::WaitContext;
++
++use crate::slirp::ETHERNET_FRAME_SIZE;
++
++/// The environment variable naming the external stack's pipe.
++pub const NET_PIPE_VAR: &str = "LUZ_NET_PIPE";
++
++/// The virtio-net header in front of every frame, and room for a full frame.
++const MESSAGE_SIZE: usize = 12 + ETHERNET_FRAME_SIZE;
++
++/// Relays until shutdown; returns when either direction ends.
++pub fn run(slirp_pipe: PipeConnection, shutdown_event: Event, pipe_name: &str) -> io::Result<()> {
++    let net_pipe = named_pipes::create_client_pipe(
++        pipe_name,
++        &FramingMode::Message,
++        &BlockingMode::Wait,
++        /* overlapped= */ true,
++    )?;
++    info!("luzarix: relaying net frames to {}", pipe_name);
++    let stop = Arc::new(Event::new()?);
++    let guest_to_stack = spawn_copy(
++        "guest->stack",
++        slirp_pipe.try_clone()?,
++        net_pipe.try_clone()?,
++        stop.clone(),
++    );
++    let stack_to_guest = spawn_copy("stack->guest", net_pipe, slirp_pipe, stop.clone());
++
++    #[derive(EventToken)]
++    enum Token {
++        Shutdown,
++        Stop,
++    }
++    let wait_ctx = WaitContext::build_with(&[
++        (&shutdown_event, Token::Shutdown),
++        (stop.as_ref(), Token::Stop),
++    ])?;
++    let _ = wait_ctx.wait()?;
++    stop.signal()?;
++    let _ = guest_to_stack.join();
++    let _ = stack_to_guest.join();
++    Ok(())
++}
++
++fn spawn_copy(
++    name: &'static str,
++    mut from: PipeConnection,
++    mut to: PipeConnection,
++    stop: Arc<Event>,
++) -> thread::JoinHandle<()> {
++    thread::spawn(move || {
++        if let Err(error) = copy(&mut from, &mut to, &stop) {
++            warn!("luzarix: net relay {} ended: {}", name, error);
++        }
++        let _ = stop.signal();
++    })
++}
++
++/// Copies messages from `from` to `to` until `stop` fires or a pipe fails.
++fn copy(from: &mut PipeConnection, to: &mut PipeConnection, stop: &Event) -> io::Result<()> {
++    #[derive(EventToken)]
++    enum Token {
++        Read,
++        Stop,
++    }
++    let mut buf = vec![0u8; MESSAGE_SIZE];
++    let mut read_wrapper = OverlappedWrapper::new(true)?;
++    let mut write_wrapper = OverlappedWrapper::new(true)?;
++    loop {
++        // SAFETY: `buf` and `read_wrapper` stay alive and unused until the read completes below.
++        unsafe { from.read_overlapped(&mut buf, &mut read_wrapper)? };
++        let wait_ctx = WaitContext::build_with(&[
++            (read_wrapper.get_h_event_ref().unwrap(), Token::Read),
++            (stop, Token::Stop),
++        ])?;
++        let mut read = None;
++        for event in wait_ctx.wait()?.iter() {
++            match event.token {
++                Token::Read => read = Some(from.get_overlapped_result(&mut read_wrapper)? as usize),
++                Token::Stop => {
++                    // The pending read must not outlive `buf`.
++                    from.cancel_io()?;
++                    let _ = from.get_overlapped_result(&mut read_wrapper);
++                    return Ok(());
++                }
++            }
++        }
++        let Some(len) = read else { continue };
++        if len == 0 {
++            return Err(io::Error::from(io::ErrorKind::BrokenPipe));
++        }
++        // SAFETY: the write completes (get_overlapped_result) before `buf` is used again.
++        unsafe { to.write_overlapped(&buf[..len], &mut write_wrapper)? };
++        to.get_overlapped_result(&mut write_wrapper)?;
++    }
++}
+diff --git a/src/sys/windows/main.rs b/src/sys/windows/main.rs
+index fc7eae9..cfc0399 100644
+--- a/src/sys/windows/main.rs
++++ b/src/sys/windows/main.rs
+@@ -65,6 +65,16 @@ pub(crate) fn run_slirp(args: RunSlirpCommand) -> Result<()> {
+         target.lower_token();
+     }
+ 
++    // Luzarix: an external network stack takes the frames instead of libslirp (LUZ_NET_PIPE).
++    if let Ok(pipe_name) = std::env::var(net_util::slirp::sys::relay::NET_PIPE_VAR) {
++        return net_util::slirp::sys::relay::run(
++            slirp_config.slirp_pipe,
++            slirp_config.shutdown_event,
++            &pipe_name,
++        )
++        .exit_context(Exit::NetDeviceNew, "the net relay failed");
++    }
++
+     net_util::Slirp::run_slirp_process(
+         slirp_config.slirp_pipe,
+         slirp_config.shutdown_event,
+-- 
+2.54.0.windows.1
+

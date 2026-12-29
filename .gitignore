@@ -1,0 +1,63 @@
+# Rust build output, and each workspace's own Cargo configuration (its output folder on this PC, ADR 0025)
+target/
+/vmm/.cargo/config.toml
+/apps/manager/src-tauri/.cargo/config.toml
+/rom/packages/luzarix-agent/agentd/.cargo/config.toml
+/rom/packages/luzarix-binfmt/.cargo/config.toml
+/tests/spikes/a1-digitalis/bench/.cargo/config.toml
+**/*.rs.bk
+
+# Fuzzing and coverage output
+/vmm/fuzz/artifacts/
+/vmm/fuzz/corpus/
+/vmm/fuzz/coverage/
+lcov.info
+*.profraw
+*.profdata
+
+# insta pending snapshots
+*.snap.new
+*.pending-snap
+
+# Android images, archives and device disks never live here (they belong in the dev root, ADR 0025)
+*.img
+*.qcow2
+*.vhdx
+*.iso
+/downloads/
+
+# Local environment and keys (signing keys never live in the repository)
+.env
+.env.*
+*.pem
+*.pk8
+*.x509.pem
+*.jks
+*.keystore
+
+# Gradle (rom/packages)
+.gradle/
+build/
+local.properties
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+
+# Editors and OS
+.idea/
+.vs/
+Thumbs.db
+.DS_Store
+
+# Machine-specific paths (the dev root, the runtime's crosvm and image)
+/host/runtime/local.json
+
+# The manager's web build and packages (apps/manager)
+/apps/manager/node_modules/
+/apps/manager/dist/
+
+# luz-net, built by host/netstack/build.py (the output folder goes into the runtime pack)
+/host/netstack/luz-net.exe

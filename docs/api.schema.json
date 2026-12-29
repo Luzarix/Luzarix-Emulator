@@ -1,0 +1,7166 @@
+{
+  "$defs": {
+    "AccessList": {
+      "additionalProperties": false,
+      "description": "Result of `access.list`.",
+      "properties": {
+        "network": {
+          "$ref": "#/$defs/NetworkAccess"
+        },
+        "tokens": {
+          "description": "By name.",
+          "items": {
+            "$ref": "#/$defs/TokenInfo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "network",
+        "tokens"
+      ],
+      "type": "object"
+    },
+    "AddParams": {
+      "additionalProperties": false,
+      "description": "Params of `layers.add`.",
+      "properties": {
+        "name": {
+          "description": "Shown name; absent: the package's own.",
+          "maxLength": 64,
+          "minLength": 1,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "Absolute path of a package archive or folder on this machine (ADR 0012, \"Sources\").",
+          "maxLength": 4096,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "AddProgress": {
+      "additionalProperties": false,
+      "description": "Payload of `layer.add_progress`, at most twice a second while `layers.add` runs.",
+      "properties": {
+        "path": {
+          "description": "The `path` of the call.",
+          "type": "string"
+        },
+        "percent": {
+          "format": "uint8",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stage": {
+          "description": "`read`, `build` or `check`; 1.3 `layers.refresh`: `path` is the source layer's id, and `pull` comes first; 1.9\n`layers.build`: `check`, `read`, `build`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "stage",
+        "percent"
+      ],
+      "type": "object"
+    },
+    "AddProxyParams": {
+      "additionalProperties": false,
+      "description": "Params of `proxies.add`.",
+      "properties": {
+        "name": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProxyName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rotate_url": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RotateUrl"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "url": {
+          "$ref": "#/$defs/ProxyUrl"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "type": "object"
+    },
+    "AppInstall": {
+      "description": "How a recipe installs an app.",
+      "oneOf": [
+        {
+          "enum": [
+            "system",
+            "privileged"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "user",
+          "description": "As if the user had installed it.",
+          "type": "string"
+        }
+      ]
+    },
+    "Arch": {
+      "description": "Guest architecture of the board.",
+      "oneOf": [
+        {
+          "const": "x86_64",
+          "description": "x86_64 board on Windows Hypervisor Platform.",
+          "type": "string"
+        },
+        {
+          "const": "arm64",
+          "description": "arm64 board on Hypervisor.framework.",
+          "type": "string"
+        }
+      ]
+    },
+    "BootCheck": {
+      "additionalProperties": false,
+      "description": "How the test boot of an imported image went (ADR 0013).",
+      "properties": {
+        "boot_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "boots": {
+          "description": "Android came up on the board.",
+          "type": "boolean"
+        },
+        "checked_at_ms": {
+          "description": "When it was checked, Unix time in milliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "error": {
+          "description": "Why it did not boot.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stage": {
+          "description": "The last boot stage reached (`docs/lvmp.md`, `vm.boot_progress`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "boots",
+        "checked_at_ms"
+      ],
+      "type": "object"
+    },
+    "BootProgress": {
+      "additionalProperties": false,
+      "description": "The stage of the guest's boot (LVMP 1.4 `vm.boot_progress`).",
+      "properties": {
+        "elapsed_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "expected_ms": {
+          "description": "The boot time expected on this host, from earlier boots.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "percent": {
+          "format": "uint8",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stage": {
+          "description": "LVMP stage: `vm`, `kernel`, `init`, `system`, `zygote`, `graphics`, `framework`, `completed`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "stage",
+        "percent",
+        "elapsed_ms",
+        "expected_ms"
+      ],
+      "type": "object"
+    },
+    "Bound": {
+      "description": "What limits the number of devices (1.9).",
+      "oneOf": [
+        {
+          "enum": [
+            "memory",
+            "processor",
+            "graphics_memory"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "disk",
+          "description": "Free space on the disk of the data folder.",
+          "type": "string"
+        }
+      ]
+    },
+    "BuildParams": {
+      "additionalProperties": false,
+      "description": "Params of `layers.build`.",
+      "properties": {
+        "image": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ImageSelector"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The installed image the layer is for; absent: the one the recipe names."
+        },
+        "name": {
+          "description": "Shown name; absent: the recipe's.",
+          "maxLength": 64,
+          "minLength": 1,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "Absolute path of the folder with `recipe.json` on this machine.",
+          "maxLength": 4096,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "BuildTarget": {
+      "additionalProperties": false,
+      "description": "Params of `layers.build_cancel`.",
+      "properties": {
+        "path": {
+          "description": "The `path` of the running `layers.build`.",
+          "maxLength": 4096,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "CallParams": {
+      "additionalProperties": false,
+      "description": "Params of `device.call`: one LVMP method of a running device. Its params and result are those of\n`x-lvmp-methods` in `docs/lvmp.schema.json`; LVMP errors come back with their kinds.",
+      "properties": {
+        "device": {
+          "$ref": "#/$defs/DeviceSelector"
+        },
+        "method": {
+          "description": "LVMP method (`input.touch`, `display.frames`, `battery.set`); `session.hello` is the service's own.",
+          "pattern": "^[a-z_]+(\\.[a-z_]+)*$",
+          "type": "string"
+        },
+        "params": {
+          "description": "LVMP params; absent for methods without params."
+        }
+      },
+      "required": [
+        "device",
+        "method"
+      ],
+      "type": "object"
+    },
+    "Catalog": {
+      "additionalProperties": false,
+      "description": "Result of `catalog.list`: the newest release's catalog, verified.",
+      "properties": {
+        "channel": {
+          "description": "`dev` or `stable`.",
+          "type": "string"
+        },
+        "fetched_at_ms": {
+          "description": "When the service downloaded it, Unix time in milliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/CatalogItem"
+          },
+          "type": "array"
+        },
+        "release": {
+          "description": "The release's version (tag `v<release>`).",
+          "type": "string"
+        },
+        "source": {
+          "description": "The download source the catalog came from (the setting `download.source`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "release",
+        "channel",
+        "fetched_at_ms",
+        "items"
+      ],
+      "type": "object"
+    },
+    "CatalogItem": {
+      "additionalProperties": false,
+      "description": "One runtime pack or image a release carries.",
+      "properties": {
+        "android": {
+          "description": "Android release of an image (`17`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "api_level": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "arch": {
+          "$ref": "#/$defs/Arch",
+          "description": "Host arch of a runtime pack, guest arch of an image."
+        },
+        "description": {
+          "type": "string"
+        },
+        "download_bytes": {
+          "description": "What a pull downloads.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "installed": {
+          "description": "This version is installed.",
+          "type": "boolean"
+        },
+        "kind": {
+          "$ref": "#/$defs/PackKind"
+        },
+        "os": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HostOs"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Host OS of a runtime pack."
+        },
+        "requires_runtime": {
+          "description": "Lowest runtime version an image needs.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "size_bytes": {
+          "description": "Size once installed.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "version",
+        "arch",
+        "size_bytes",
+        "download_bytes",
+        "installed"
+      ],
+      "type": "object"
+    },
+    "CatalogParams": {
+      "additionalProperties": false,
+      "description": "Params of `catalog.list`.",
+      "properties": {
+        "refresh": {
+          "description": "Download the catalog again instead of the one kept since the last call.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "CheckParams": {
+      "additionalProperties": false,
+      "description": "Params of `host.check`.",
+      "properties": {
+        "refresh": {
+          "description": "Run every check again; otherwise the service answers with its last result.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "CheckProxyParams": {
+      "additionalProperties": false,
+      "description": "Params of `proxies.check`: exactly one of `proxy` and `url`.",
+      "properties": {
+        "proxy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProxyId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "One of the list; the result is kept as its `last_check`."
+        },
+        "service": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckService"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Tells the exit address, and by that whether the proxy works; absent: Cloudflare, or Google when it is not reached."
+        },
+        "url": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProxyUrl"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "One that is not in the list; nothing is kept."
+        }
+      },
+      "type": "object"
+    },
+    "CheckRow": {
+      "additionalProperties": false,
+      "description": "One check of `host.check`.",
+      "properties": {
+        "hint": {
+          "description": "What the user can do about it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "`hypervisor.present`, `hypervisor.functional`, `gpu.vulkan`.",
+          "type": "string"
+        },
+        "message": {
+          "description": "One line, in English.",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/CheckStatus"
+        }
+      },
+      "required": [
+        "id",
+        "status",
+        "message"
+      ],
+      "type": "object"
+    },
+    "CheckService": {
+      "description": "A service that answers with the address of its caller: as text, in the lines of Cloudflare's trace or as an object with\nthe member `ip`.",
+      "pattern": "^https://[^\\s\\x00-\\x1f\\x7f]{1,500}$",
+      "type": "string"
+    },
+    "CheckStatus": {
+      "description": "Outcome of one check.",
+      "oneOf": [
+        {
+          "enum": [
+            "ok"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "warning",
+          "description": "Devices work, slower or with less.",
+          "type": "string"
+        },
+        {
+          "const": "blocker",
+          "description": "Devices cannot start.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "The check could not run.",
+          "type": "string"
+        }
+      ]
+    },
+    "CloneParams": {
+      "additionalProperties": false,
+      "description": "Params of `devices.clone`: a stopped device copied under a new name with its own identity\n(Android ID, serial, per-app ids reset at the first boot).",
+      "properties": {
+        "device": {
+          "$ref": "#/$defs/DeviceSelector"
+        },
+        "labels": {
+          "additionalProperties": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "maxProperties": 32,
+          "propertyNames": {
+            "pattern": "^[a-z0-9]([a-z0-9._/-]{0,62}[a-z0-9])?$"
+          },
+          "type": "object"
+        },
+        "name": {
+          "$ref": "#/$defs/DeviceName"
+        }
+      },
+      "required": [
+        "device",
+        "name"
+      ],
+      "type": "object"
+    },
+    "CodecChoice": {
+      "description": "The codec `stream.start` asks for (1.9).",
+      "oneOf": [
+        {
+          "enum": [
+            "hevc",
+            "av1"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "h264",
+          "description": "Without a word: every player shows it.",
+          "type": "string"
+        },
+        {
+          "const": "auto",
+          "description": "The offer lists AV1 and HEVC, where this computer encodes them in hardware, then H.264; the server's answer decides.",
+          "type": "string"
+        }
+      ]
+    },
+    "ComputerAddress": {
+      "additionalProperties": false,
+      "description": "One address of this computer.",
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "connection": {
+          "description": "The connection it belongs to, as the system calls it (`Ethernet`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "address"
+      ],
+      "type": "object"
+    },
+    "CpuConfig": {
+      "additionalProperties": false,
+      "description": "vCPU count and features hidden from the guest (compatibility tests).",
+      "properties": {
+        "count": {
+          "format": "uint8",
+          "maximum": 8,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "hidden_features": {
+          "description": "CPUID / ID register features masked out (`avx512f`, `sha`); required `lvb/1` features cannot be hidden.",
+          "items": {
+            "pattern": "^[a-z0-9_]+$",
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "CreateParams": {
+      "additionalProperties": false,
+      "description": "Params of `devices.create`.",
+      "properties": {
+        "config": {
+          "$ref": "#/$defs/DeviceConfig"
+        },
+        "labels": {
+          "additionalProperties": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "maxProperties": 32,
+          "propertyNames": {
+            "pattern": "^[a-z0-9]([a-z0-9._/-]{0,62}[a-z0-9])?$"
+          },
+          "type": "object"
+        },
+        "name": {
+          "$ref": "#/$defs/DeviceName"
+        },
+        "prepared": {
+          "description": "1.9: `false`: start from the plain image even when it is prepared; default `true` (`docs/api.md`, \"Prepared\nimages\").",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "config"
+      ],
+      "type": "object"
+    },
+    "DeleteProxyParams": {
+      "additionalProperties": false,
+      "description": "Params of `proxies.delete`.",
+      "properties": {
+        "detach": {
+          "description": "Also when stopped devices use it: from then on they connect directly.",
+          "type": "boolean"
+        },
+        "proxy": {
+          "$ref": "#/$defs/ProxyId"
+        }
+      },
+      "required": [
+        "proxy"
+      ],
+      "type": "object"
+    },
+    "DeviceAction": {
+      "additionalProperties": false,
+      "description": "Params of the methods that change or end a device: `force` is needed when another client created it.",
+      "properties": {
+        "device": {
+          "$ref": "#/$defs/DeviceSelector"
+        },
+        "force": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "device"
+      ],
+      "type": "object"
+    },
+    "DeviceBootProgress": {
+      "additionalProperties": false,
+      "description": "Payload of `device.boot_progress`: on every stage and twice a second while the device boots.",
+      "properties": {
+        "device": {
+          "description": "Device id.",
+          "type": "string"
+        },
+        "elapsed_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "expected_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "percent": {
+          "format": "uint8",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stage": {
+          "description": "As `BootProgress`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "device",
+        "stage",
+        "percent",
+        "elapsed_ms",
+        "expected_ms"
+      ],
+      "type": "object"
+    },
+    "DeviceConfig": {
+      "additionalProperties": false,
+      "description": "Device configuration file.",
+      "properties": {
+        "$schema": {
+          "description": "Path or URL of `config.schema.json`, for editors; ignored by `luzvm`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "apps": {
+          "description": "1.4: optional apps of the image the device has (`clock`; the image's features `app_<name>`, ADR 0051). Absent: none.",
+          "items": {
+            "pattern": "^[a-z][a-z0-9_]{0,27}$",
+            "type": "string"
+          },
+          "maxItems": 16,
+          "type": "array"
+        },
+        "boot_properties": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Extra `androidboot.*` properties passed through bootconfig.",
+          "propertyNames": {
+            "pattern": "^androidboot\\.[A-Za-z0-9_.]+$"
+          },
+          "type": "object"
+        },
+        "cpu": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CpuConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "devices": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OptionalDevices"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "disks": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DiskConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "display": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DisplayConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "gpu": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GpuConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "image": {
+          "$ref": "#/$defs/ImageRef"
+        },
+        "kernel": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/KernelConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "layers": {
+          "description": "1.2: ids of the user's layers the device has, lowest first (ADR 0012, `lea/1` `layers.*`).",
+          "items": {
+            "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+            "type": "string"
+          },
+          "maxItems": 8,
+          "type": "array"
+        },
+        "luz_config": {
+          "description": "Format version `1.<minor>`.",
+          "pattern": "^1\\.(0|[1-9][0-9]*)$",
+          "type": "string"
+        },
+        "memory": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MemoryConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "network": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NetworkConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "1.1: the device's network; absent means Wi-Fi."
+        },
+        "power_mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PowerMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "profile": {
+          "$ref": "#/$defs/Profile"
+        },
+        "recovery": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RecoveryConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "1.4: what the service does when the device fails or freezes (ADR 0046)."
+        },
+        "root": {
+          "description": "1.4: `false` closes root for programs and people: `adb root` and `su` refuse (ADR 0030). A safety switch, not a\ndisguise: the image stays a debug build and says so. Absent: root is open.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "time_zone": {
+          "description": "1.4: IANA time zone (`Europe/Berlin`). Absent: that of the place the device goes online from (ADR 0053).",
+          "maxLength": 64,
+          "pattern": "^[A-Za-z]+(/[A-Za-z0-9_+-]+){0,2}$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "wallpaper": {
+          "description": "1.1: one of the wallpaper variants the image offers (`docs/packs.md`); absent: a random one,\nchosen at creation and kept.",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "luz_config",
+        "profile",
+        "image"
+      ],
+      "type": "object"
+    },
+    "DeviceCounts": {
+      "additionalProperties": false,
+      "description": "How many devices the user has and how many run.",
+      "properties": {
+        "running": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "total": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "total",
+        "running"
+      ],
+      "type": "object"
+    },
+    "DeviceEvent": {
+      "additionalProperties": false,
+      "description": "Payload of `device.event`: one LVMP event of a subscribed device.",
+      "properties": {
+        "device": {
+          "description": "Device id.",
+          "type": "string"
+        },
+        "event": {
+          "description": "LVMP event name.",
+          "type": "string"
+        },
+        "params": {
+          "description": "LVMP payload (`x-lvmp-events`)."
+        }
+      },
+      "required": [
+        "device",
+        "event",
+        "params"
+      ],
+      "type": "object"
+    },
+    "DeviceGraphics": {
+      "additionalProperties": false,
+      "description": "Payload of `device.graphics` (1.4): how a starting instance draws, once per start; `fallback` is a notice.",
+      "properties": {
+        "device": {
+          "description": "Device id.",
+          "type": "string"
+        },
+        "graphics": {
+          "$ref": "#/$defs/VmGraphics"
+        }
+      },
+      "required": [
+        "device",
+        "graphics"
+      ],
+      "type": "object"
+    },
+    "DeviceHealth": {
+      "additionalProperties": false,
+      "description": "Payload of `device.health` (1.2): one issue of a running device with its count so far (LVMP 1.6\n`vm.health_issue`).",
+      "properties": {
+        "device": {
+          "description": "Device id.",
+          "type": "string"
+        },
+        "issue": {
+          "$ref": "#/$defs/HealthIssue"
+        }
+      },
+      "required": [
+        "device",
+        "issue"
+      ],
+      "type": "object"
+    },
+    "DeviceInfo": {
+      "additionalProperties": false,
+      "description": "One device as every client sees it.",
+      "properties": {
+        "adb_port": {
+          "description": "127.0.0.1 port of the device's ADB bridge, assigned at creation from the service's range and kept.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "boot_ms": {
+          "description": "Duration of the last completed boot.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "config": {
+          "$ref": "#/$defs/DeviceConfig",
+          "description": "The device's settings (`docs/config.md`); 1.9: for a token below `manage` without the user name and the password of\nits proxy."
+        },
+        "created_at_ms": {
+          "description": "Unix time in milliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "creator": {
+          "description": "Name of the client that created it (`luzarix-manager`, `luzctl`, `luzarix-engine`).",
+          "type": "string"
+        },
+        "error": {
+          "description": "Why the last start failed or the device stopped on its own; cleared by the next start.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "graphics": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VmGraphics"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "1.4: how the running instance draws (LVMP 1.8 `vm.status` `graphics`, ADR 0018); kept after a stop until\nthe next start."
+        },
+        "health": {
+          "description": "1.2: trouble inside Android since the running instance started (LVMP 1.6 `vm.health`), the most recent\nfirst; cleared by the next start.",
+          "items": {
+            "$ref": "#/$defs/HealthIssue"
+          },
+          "type": "array"
+        },
+        "id": {
+          "description": "UUID, fixed for the device's life.",
+          "type": "string"
+        },
+        "labels": {
+          "additionalProperties": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "maxProperties": 32,
+          "propertyNames": {
+            "pattern": "^[a-z0-9]([a-z0-9._/-]{0,62}[a-z0-9])?$"
+          },
+          "type": "object"
+        },
+        "name": {
+          "$ref": "#/$defs/DeviceName"
+        },
+        "notices": {
+          "description": "1.9: what a person should know about the running instance (ADR 0046); goes with it.",
+          "items": {
+            "$ref": "#/$defs/DeviceNotice"
+          },
+          "type": "array"
+        },
+        "prepared": {
+          "description": "1.9: made from its image's prepared disk (ADR 0029): its first start skips the work of a first start.",
+          "type": "boolean"
+        },
+        "progress": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BootProgress"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "While `booting`: how far the boot is."
+        },
+        "restored": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VmRestored"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "1.9: the running instance found a saved state at its start: whether Android went on from it, or why it booted."
+        },
+        "started_by": {
+          "description": "Name of the client that started the running instance.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/DeviceState"
+        },
+        "suspended": {
+          "description": "1.9: with `stopped`: suspended (`devices.suspend`, a loaded snapshot); the next start goes on from there.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "creator",
+        "created_at_ms",
+        "config",
+        "state",
+        "adb_port"
+      ],
+      "type": "object"
+    },
+    "DeviceList": {
+      "additionalProperties": false,
+      "description": "Result of `devices.list`.",
+      "properties": {
+        "devices": {
+          "items": {
+            "$ref": "#/$defs/DeviceInfo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "devices"
+      ],
+      "type": "object"
+    },
+    "DeviceName": {
+      "description": "A device's name: unique among the user's devices (ignoring case), 1–64 characters, no control\ncharacters, no space at either end.",
+      "pattern": "^[^\\s\\x00-\\x1f\\x7f](?:[^\\x00-\\x1f\\x7f]{0,62}[^\\s\\x00-\\x1f\\x7f])?$",
+      "type": "string"
+    },
+    "DeviceNotice": {
+      "additionalProperties": false,
+      "description": "Something about a running device that is no error (1.9, ADR 0046).",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/NoticeKind"
+        },
+        "message": {
+          "description": "One line, in English.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "message"
+      ],
+      "type": "object"
+    },
+    "DeviceRemoved": {
+      "additionalProperties": false,
+      "description": "Payload of `device.removed`.",
+      "properties": {
+        "by": {
+          "description": "Name of the client that deleted it.",
+          "type": "string"
+        },
+        "device": {
+          "description": "Device id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "device",
+        "by"
+      ],
+      "type": "object"
+    },
+    "DeviceSelector": {
+      "description": "A device by its id (UUID) or by its name; an id is matched first.",
+      "maxLength": 64,
+      "minLength": 1,
+      "type": "string"
+    },
+    "DeviceState": {
+      "description": "Lifecycle state of a device.",
+      "oneOf": [
+        {
+          "enum": [
+            "stopped",
+            "stopping"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "starting",
+          "description": "The runtime is starting; the VM has not booted the kernel yet.",
+          "type": "string"
+        },
+        {
+          "const": "booting",
+          "description": "The guest boots (`progress`).",
+          "type": "string"
+        },
+        {
+          "const": "running",
+          "description": "Android has booted; `device.call` works.",
+          "type": "string"
+        }
+      ]
+    },
+    "DeviceTarget": {
+      "additionalProperties": false,
+      "description": "Params of the methods that only name a device.",
+      "properties": {
+        "device": {
+          "$ref": "#/$defs/DeviceSelector"
+        }
+      },
+      "required": [
+        "device"
+      ],
+      "type": "object"
+    },
+    "DiagnoseParams": {
+      "additionalProperties": false,
+      "description": "Params of `devices.diagnose`.",
+      "properties": {
+        "device": {
+          "$ref": "#/$defs/DeviceSelector"
+        },
+        "memory": {
+          "description": "Put the newest minidump of a crash in. It is memory of the crashed process and can hold whatever the device\nhad in it.",
+          "type": "boolean"
+        },
+        "trace": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TraceParams"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Record what the running device does (LVMP `agent.trace`) and put it in; the call takes that much longer."
+        }
+      },
+      "required": [
+        "device"
+      ],
+      "type": "object"
+    },
+    "Diagnosis": {
+      "additionalProperties": false,
+      "description": "Result of `devices.diagnose`: a zip on the computer of the service, and what is in it. The service sends it nowhere\nand keeps the newest ten.",
+      "properties": {
+        "files": {
+          "items": {
+            "$ref": "#/$defs/DiagnosisFile"
+          },
+          "type": "array"
+        },
+        "left_out": {
+          "description": "What there is but is not, or not whole, in the zip.",
+          "items": {
+            "$ref": "#/$defs/DiagnosisGap"
+          },
+          "type": "array"
+        },
+        "path": {
+          "description": "Absolute path of the zip.",
+          "type": "string"
+        },
+        "size_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "size_bytes",
+        "files",
+        "left_out"
+      ],
+      "type": "object"
+    },
+    "DiagnosisFile": {
+      "additionalProperties": false,
+      "description": "One file of the zip.",
+      "properties": {
+        "name": {
+          "description": "Its name in the zip (`logs/logcat.log`).",
+          "type": "string"
+        },
+        "size_bytes": {
+          "description": "Before it was packed.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "size_bytes"
+      ],
+      "type": "object"
+    },
+    "DiagnosisGap": {
+      "additionalProperties": false,
+      "description": "Something that is not in the zip.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why, in English.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "DiskConfig": {
+      "additionalProperties": false,
+      "description": "Sizes of per-device disks.",
+      "properties": {
+        "userdata_size_mib": {
+          "format": "uint32",
+          "maximum": 262144,
+          "minimum": 2048,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "DisplayConfig": {
+      "additionalProperties": false,
+      "description": "Main display.",
+      "properties": {
+        "dpi": {
+          "format": "uint16",
+          "maximum": 640,
+          "minimum": 120,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "height": {
+          "format": "uint32",
+          "maximum": 7680,
+          "minimum": 320,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "keep_on": {
+          "description": "1.1: the screen never goes dark — no timeout, no lock screen, the power key does nothing\n(ADR 0007, 0008); for a device on a desk in a window. Absent: off.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "refresh_hz": {
+          "description": "30, 60, 90 or 120. 30 is a display of 60 Hz on which Android renders at most 30 frames a second (ADR 0042).",
+          "format": "uint16",
+          "maximum": 120,
+          "minimum": 30,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "width": {
+          "format": "uint32",
+          "maximum": 7680,
+          "minimum": 320,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Empty": {
+      "additionalProperties": false,
+      "description": "No members: the result of methods that only report success.",
+      "type": "object"
+    },
+    "EndReason": {
+      "description": "Why a stream ended.",
+      "oneOf": [
+        {
+          "const": "stopped",
+          "description": "`stream.stop`.",
+          "type": "string"
+        },
+        {
+          "const": "client_gone",
+          "description": "The connection that started it closed.",
+          "type": "string"
+        },
+        {
+          "const": "device_stopped",
+          "description": "The device stopped (its frame ring closed).",
+          "type": "string"
+        },
+        {
+          "const": "server",
+          "description": "The WHIP server refused the offer or the WebRTC session failed.",
+          "type": "string"
+        },
+        {
+          "const": "error",
+          "description": "The encoder or the frame source failed.",
+          "type": "string"
+        }
+      ]
+    },
+    "EndpointInfo": {
+      "additionalProperties": false,
+      "description": "Result of `device.endpoint`: the device's own LVMP endpoint for a client that needs the lowest latency.\nThe client opens it and starts with LVMP `session.hello`; the endpoint lives while the device runs.",
+      "properties": {
+        "lvmp": {
+          "description": "Named pipe (`\\\\.\\pipe\\luzarix-vm-<id>`) or Unix socket path.",
+          "type": "string"
+        },
+        "lvmp_versions": {
+          "description": "LVMP versions the device's runtime speaks.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "lvmp",
+        "lvmp_versions"
+      ],
+      "type": "object"
+    },
+    "ErrorData": {
+      "additionalProperties": false,
+      "description": "Details of an error.",
+      "properties": {
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/ErrorKind"
+        },
+        "retryable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "retryable"
+      ],
+      "type": "object"
+    },
+    "ErrorKind": {
+      "description": "Stable name of an error; clients branch on it, never on `message`.",
+      "oneOf": [
+        {
+          "const": "parse_error",
+          "description": "The message is not valid JSON.",
+          "type": "string"
+        },
+        {
+          "const": "invalid_request",
+          "description": "Valid JSON, but not a valid request envelope, or the first request is not `session.hello`.",
+          "type": "string"
+        },
+        {
+          "const": "method_not_found",
+          "description": "No such method in this service (see `session.hello`).",
+          "type": "string"
+        },
+        {
+          "const": "invalid_params",
+          "description": "The params do not match the method schema or break a rule outside it (name, labels, config).",
+          "type": "string"
+        },
+        {
+          "const": "internal_error",
+          "description": "A bug in `luzd`; its log has the details.",
+          "type": "string"
+        },
+        {
+          "const": "vm_state",
+          "description": "The device's state does not allow the method (`devices.update` of a running device's config).",
+          "type": "string"
+        },
+        {
+          "const": "not_supported",
+          "description": "The host or the image lacks what the method needs.",
+          "type": "string"
+        },
+        {
+          "const": "busy",
+          "description": "Another operation holds the device or the image; retry later.",
+          "type": "string"
+        },
+        {
+          "const": "not_found",
+          "description": "No such device or image.",
+          "type": "string"
+        },
+        {
+          "const": "guest_unavailable",
+          "description": "Passed through from a device's LVMP: its agent is not connected.",
+          "type": "string"
+        },
+        {
+          "const": "timeout",
+          "description": "The operation did not finish in time.",
+          "type": "string"
+        },
+        {
+          "const": "resource",
+          "description": "The host lacks disk space, memory or handles.",
+          "type": "string"
+        },
+        {
+          "const": "incompatible",
+          "description": "Versions do not match (API version, image and runtime).",
+          "type": "string"
+        },
+        {
+          "const": "conflict",
+          "description": "The name is taken, or the image is used by devices.",
+          "type": "string"
+        },
+        {
+          "const": "force_required",
+          "description": "The device was created by another client: repeat with `force`.",
+          "type": "string"
+        },
+        {
+          "const": "download",
+          "description": "1.8: a download failed — the network, the source's answer, a digest or signature that does not match\n(`detail` names the address; ADR 0028).",
+          "type": "string"
+        },
+        {
+          "const": "cancelled",
+          "description": "1.8: the operation was cancelled (`pull.cancel`; 1.9: `images.prepare_cancel`, `layers.build_cancel`).",
+          "type": "string"
+        },
+        {
+          "const": "not_permitted",
+          "description": "1.9: not for a client over the network, or not with its token (`detail` names the method; ADR 0031, ADR 0044).",
+          "type": "string"
+        }
+      ]
+    },
+    "ErrorObject": {
+      "additionalProperties": false,
+      "description": "The `error` member of a failed response.",
+      "properties": {
+        "code": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "data": {
+          "$ref": "#/$defs/ErrorData"
+        },
+        "message": {
+          "description": "Human-readable, English; may change between versions.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "data"
+      ],
+      "type": "object"
+    },
+    "ExitLocation": {
+      "additionalProperties": false,
+      "description": "Where an exit address is, as far as the maps of addresses know.",
+      "properties": {
+        "latitude": {
+          "format": "double",
+          "maximum": 90,
+          "minimum": -90,
+          "type": "number"
+        },
+        "longitude": {
+          "format": "double",
+          "maximum": 180,
+          "minimum": -180,
+          "type": "number"
+        }
+      },
+      "required": [
+        "latitude",
+        "longitude"
+      ],
+      "type": "object"
+    },
+    "ExitSystem": {
+      "description": "The family of a system, told by the order of the options in its TCP handshake.",
+      "oneOf": [
+        {
+          "enum": [
+            "windows"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "linux",
+          "description": "Linux, and so Android.",
+          "type": "string"
+        },
+        {
+          "const": "apple",
+          "description": "macOS and iOS.",
+          "type": "string"
+        }
+      ]
+    },
+    "Generation": {
+      "description": "Mobile network generation.",
+      "enum": [
+        "2g",
+        "3g",
+        "4g",
+        "5g"
+      ],
+      "type": "string"
+    },
+    "GpuConfig": {
+      "additionalProperties": false,
+      "description": "GPU choice.",
+      "properties": {
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GpuMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "GpuInfo": {
+      "additionalProperties": false,
+      "description": "One Vulkan device of the host.",
+      "properties": {
+        "device_id": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "driver": {
+          "description": "Driver version as its vendor writes it (`610.88` for NVIDIA).",
+          "type": "string"
+        },
+        "issue": {
+          "description": "A known problem of this driver (the runtime's list); `auto` does not use the device.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/GpuKind"
+        },
+        "luid": {
+          "description": "The adapter's LUID (`0x…`), where the driver reports one: shared textures live on it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "texture_frames": {
+          "description": "The driver can share frames as D3D11 textures (external memory and semaphores, ADR 0017).",
+          "type": "boolean"
+        },
+        "vendor_id": {
+          "description": "PCI vendor and device id.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "vulkan": {
+          "description": "Vulkan version of the driver (`1.4.341`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "vendor_id",
+        "device_id",
+        "driver",
+        "vulkan",
+        "texture_frames"
+      ],
+      "type": "object"
+    },
+    "GpuKind": {
+      "description": "Kind of a Vulkan device (`VkPhysicalDeviceType`).",
+      "enum": [
+        "integrated",
+        "discrete",
+        "virtual",
+        "cpu",
+        "other"
+      ],
+      "type": "string"
+    },
+    "GpuMemory": {
+      "additionalProperties": false,
+      "description": "Video memory of a GPU, MB.",
+      "properties": {
+        "available_mb": {
+          "description": "The budget Windows gives a new process now (the dedicated memory less the other programs' use).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "total_mb": {
+          "description": "Its dedicated memory.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "total_mb"
+      ],
+      "type": "object"
+    },
+    "GpuMode": {
+      "description": "Graphics path of the guest. The values of 1.0–1.2 are still read: `2d` = `guest-cpu`,\n`gfxstream` = `gpu`.",
+      "oneOf": [
+        {
+          "const": "auto",
+          "description": "1.3: `gpu` when the host can render the guest (a GPU with Vulkan), otherwise `guest-cpu`;\na device that cannot start on the GPU starts on `guest-cpu` with a notice.",
+          "type": "string"
+        },
+        {
+          "const": "gpu",
+          "description": "The host GPU renders: the guest's ANGLE on the gfxstream Vulkan driver, the host's Vulkan driver.",
+          "type": "string"
+        },
+        {
+          "const": "host-cpu",
+          "description": "1.3: the same stream rendered by SwiftShader on the host.",
+          "type": "string"
+        },
+        {
+          "const": "guest-cpu",
+          "description": "SwiftShader in the guest, 2D scanout (phase A; works everywhere).",
+          "type": "string"
+        }
+      ]
+    },
+    "GpuProbe": {
+      "additionalProperties": false,
+      "description": "Outcome of starting gfxstream on the chosen GPU.",
+      "properties": {
+        "cached": {
+          "description": "The result is the one kept for this GPU, driver and runtime, not a new run.",
+          "type": "boolean"
+        },
+        "error": {
+          "description": "Why it failed: gfxstream's last error lines, or a failed device start recorded for this driver.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ms": {
+          "description": "How long the start took.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ok": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ok",
+        "ms",
+        "cached"
+      ],
+      "type": "object"
+    },
+    "GpuTier": {
+      "description": "Graphics tier of the host.",
+      "oneOf": [
+        {
+          "const": "vulkan",
+          "description": "A GPU renders the devices.",
+          "type": "string"
+        },
+        {
+          "const": "compat",
+          "description": "There is a GPU, but devices draw on the processor (an old or known-bad driver, a failed check).",
+          "type": "string"
+        },
+        {
+          "const": "software",
+          "description": "No GPU with Vulkan, or a runtime without the GPU backend: devices draw on the processor.",
+          "type": "string"
+        }
+      ]
+    },
+    "GraphicsChoice": {
+      "description": "What a device's settings ask for (`luz-config` `gpu.mode`).",
+      "oneOf": [
+        {
+          "enum": [
+            "gpu",
+            "host-cpu",
+            "guest-cpu"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "auto",
+          "description": "The GPU when the host can render the guest, otherwise the processor.",
+          "type": "string"
+        }
+      ]
+    },
+    "GraphicsMode": {
+      "description": "What a running device draws with.",
+      "oneOf": [
+        {
+          "const": "gpu",
+          "description": "The host GPU renders (gfxstream on the host's Vulkan driver).",
+          "type": "string"
+        },
+        {
+          "const": "host-cpu",
+          "description": "SwiftShader on the host renders the same stream.",
+          "type": "string"
+        },
+        {
+          "const": "guest-cpu",
+          "description": "SwiftShader in the guest (2D scanout).",
+          "type": "string"
+        }
+      ]
+    },
+    "HealthIssue": {
+      "additionalProperties": false,
+      "description": "One kind of trouble of one process, counted over the running instance.",
+      "properties": {
+        "count": {
+          "description": "How many times it happened since the device started.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "first_ms": {
+          "description": "Unix time in milliseconds of the first and the last time.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind": {
+          "$ref": "#/$defs/HealthKind"
+        },
+        "last_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "process": {
+          "description": "The package, process or init service; `system` for `system_restart` and `low_memory`.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "What Android said the last time (the ANR reason, the exception, the exit status), at most 512 characters.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "process",
+        "count",
+        "first_ms",
+        "last_ms"
+      ],
+      "type": "object"
+    },
+    "HealthKind": {
+      "description": "What kind of trouble a health issue is.",
+      "oneOf": [
+        {
+          "const": "anr",
+          "description": "An app or a system process did not respond (\"isn't responding\", `am_anr`).",
+          "type": "string"
+        },
+        {
+          "const": "crash",
+          "description": "A Java process crashed (`am_crash`).",
+          "type": "string"
+        },
+        {
+          "const": "native_crash",
+          "description": "A native process crashed (a tombstone).",
+          "type": "string"
+        },
+        {
+          "const": "system_restart",
+          "description": "The framework (`system_server`) started again without a reboot.",
+          "type": "string"
+        },
+        {
+          "const": "service_restarts",
+          "description": "An init service exited with an error again and again.",
+          "type": "string"
+        },
+        {
+          "const": "low_memory",
+          "description": "The guest's available memory stayed below the threshold (about 300 MB).",
+          "type": "string"
+        },
+        {
+          "const": "not_responding",
+          "description": "The device answers nothing: neither the agent nor ADB (LVMP 1.12, ADR 0046).",
+          "type": "string"
+        }
+      ]
+    },
+    "HelloParams": {
+      "additionalProperties": false,
+      "description": "Params of `session.hello`, the first request on every connection.",
+      "properties": {
+        "client": {
+          "description": "Client name and version (`luzarix-manager/0.2.0`, `luzctl/0.1.0`); the part before `/` is the\nclient's name, recorded as the creator of the devices it creates.",
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,63}(/[0-9A-Za-z.+_-]{1,32})?$",
+          "type": "string"
+        },
+        "events": {
+          "default": [],
+          "description": "Event names to receive on this connection; empty means none. Device LVMP events come through\n`device.subscribe`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "versions": {
+          "description": "API versions the client speaks, preferred first (`1.0`).",
+          "items": {
+            "pattern": "^[0-9]+\\.[0-9]+$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "client",
+        "versions"
+      ],
+      "type": "object"
+    },
+    "HelloResult": {
+      "additionalProperties": false,
+      "description": "Result of `session.hello`.",
+      "properties": {
+        "client": {
+          "description": "The client's name as the service records it (`luzarix-manager`).",
+          "type": "string"
+        },
+        "events": {
+          "description": "Events this service can send to it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "methods": {
+          "description": "Methods this client may call: those the service implements, over the network those its token allows. A call outside\nthe list fails with `method_not_found` or `not_permitted`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rights": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rights"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "1.9: over the network, what the client's token allows (ADR 0044); absent on the computer of the service itself,\nwhich has no levels."
+        },
+        "server": {
+          "description": "Service name and version (`luzd/0.1.0`).",
+          "type": "string"
+        },
+        "version": {
+          "description": "API version chosen for this connection.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "version",
+        "server",
+        "client",
+        "methods",
+        "events"
+      ],
+      "type": "object"
+    },
+    "HostCheck": {
+      "additionalProperties": false,
+      "description": "Result of `host.check`.",
+      "properties": {
+        "checked_at_ms": {
+          "description": "Unix time in milliseconds of the run this result comes from.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "checks": {
+          "description": "One row per check, for people.",
+          "items": {
+            "$ref": "#/$defs/CheckRow"
+          },
+          "type": "array"
+        },
+        "encoders": {
+          "default": [],
+          "description": "The encoder each codec of a screen stream gets with `auto` graphics, the best codec first (1.9). Each was tried with\na picture; a codec that is missing cannot be sent.",
+          "items": {
+            "$ref": "#/$defs/VideoEncoder"
+          },
+          "type": "array"
+        },
+        "gpu": {
+          "$ref": "#/$defs/HostGpu"
+        },
+        "limits": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HostLimits"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "1.9: how many devices this computer runs (ADR 0046); absent when the system does not say its memory."
+        }
+      },
+      "required": [
+        "checked_at_ms",
+        "checks",
+        "gpu"
+      ],
+      "type": "object"
+    },
+    "HostGpu": {
+      "additionalProperties": false,
+      "description": "What `auto` graphics gives on this host.",
+      "properties": {
+        "chosen": {
+          "description": "Index in `gpus` of the device `auto` renders on.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "gpus": {
+          "description": "Every Vulkan device of the host, in the Vulkan loader's order.",
+          "items": {
+            "$ref": "#/$defs/GpuInfo"
+          },
+          "type": "array"
+        },
+        "memory": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GpuMemory"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Video memory of the chosen device; `auto` uses the GPU only with 256 MB or more available."
+        },
+        "probe": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GpuProbe"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The functional check of the chosen device: gfxstream started on it."
+        },
+        "reason": {
+          "description": "Why this tier, in English.",
+          "type": "string"
+        },
+        "tier": {
+          "$ref": "#/$defs/GpuTier"
+        }
+      },
+      "required": [
+        "tier",
+        "reason",
+        "gpus"
+      ],
+      "type": "object"
+    },
+    "HostInfo": {
+      "additionalProperties": false,
+      "description": "The host the service runs on.",
+      "properties": {
+        "arch": {
+          "$ref": "#/$defs/Arch"
+        },
+        "hypervisor_ready": {
+          "description": "Whether the hypervisor can run a device now (the readiness check's verdict).",
+          "type": "boolean"
+        },
+        "os": {
+          "$ref": "#/$defs/HostOs"
+        }
+      },
+      "required": [
+        "os",
+        "arch",
+        "hypervisor_ready"
+      ],
+      "type": "object"
+    },
+    "HostLimits": {
+      "additionalProperties": false,
+      "description": "What this computer has, and what a device of each profile gets here (1.9, ADR 0046).",
+      "properties": {
+        "data_free_mib": {
+          "description": "Free on the disk of the data folder.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "disk_write_mib_s": {
+          "description": "The writing speed of that disk, from the last `host.check` with `refresh`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "memory_mib": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "performance_processors": {
+          "description": "Those of the fastest class, on a processor that has more than one.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "processors": {
+          "description": "Logical processors.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "profiles": {
+          "items": {
+            "$ref": "#/$defs/ProfileLimit"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "memory_mib",
+        "processors",
+        "data_free_mib",
+        "profiles"
+      ],
+      "type": "object"
+    },
+    "HostOs": {
+      "description": "Host operating system.",
+      "enum": [
+        "windows",
+        "macos"
+      ],
+      "type": "string"
+    },
+    "Id": {
+      "anyOf": [
+        {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "description": "JSON-RPC request id, unique among the pending requests of one connection."
+    },
+    "ImageInfo": {
+      "additionalProperties": false,
+      "description": "One installed image.",
+      "properties": {
+        "android": {
+          "description": "Android release (`17`).",
+          "type": "string"
+        },
+        "api_level": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "arch": {
+          "$ref": "#/$defs/Arch"
+        },
+        "check": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BootCheck"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "1.1: the test boot of an imported image (ADR 0013); absent when it was not checked."
+        },
+        "description": {
+          "type": "string"
+        },
+        "devices": {
+          "description": "Devices that boot this image.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "features": {
+          "description": "1.1: what the image's own software supports (`docs/packs.md`); `layers`: it mounts a device's layers. Of an\nimage with `made_of`, `agent` says that the agent is in it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "description": "Image id (`android-17-x86_64-luz`); `luz-config` names it in `image.id`.",
+          "type": "string"
+        },
+        "installed_at_ms": {
+          "description": "When it was installed, Unix time in milliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "made_of": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MadeOf"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "1.9: the parts of an image put together from a system image and an installed one (ADR 0047); absent for others."
+        },
+        "prepared": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PreparedDisk"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "1.9: the image's prepared disk (`images.prepare`, ADR 0029); absent without one."
+        },
+        "size_bytes": {
+          "description": "Size on disk.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "source": {
+          "$ref": "#/$defs/ImageSource"
+        },
+        "variant": {
+          "description": "What the image carries beyond AOSP (`luz` for ours, the importer's words for an imported one).",
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "wallpapers": {
+          "description": "Wallpaper variants the image offers (`luz-config` `wallpaper`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "android",
+        "api_level",
+        "arch",
+        "variant",
+        "description",
+        "source",
+        "size_bytes",
+        "devices",
+        "installed_at_ms"
+      ],
+      "type": "object"
+    },
+    "ImageList": {
+      "additionalProperties": false,
+      "description": "Result of `images.list`.",
+      "properties": {
+        "images": {
+          "items": {
+            "$ref": "#/$defs/ImageInfo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "images"
+      ],
+      "type": "object"
+    },
+    "ImageRef": {
+      "additionalProperties": false,
+      "description": "Which Android image the device boots (`docs/packs.md`).",
+      "properties": {
+        "id": {
+          "description": "Image pack id (`android-17-x86_64-none`).",
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+          "type": "string"
+        },
+        "version": {
+          "description": "Pack version; absent means the newest installed one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "ImageRemoved": {
+      "additionalProperties": false,
+      "description": "Payload of `image.removed`.",
+      "properties": {
+        "by": {
+          "description": "Name of the client that deleted it.",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "by"
+      ],
+      "type": "object"
+    },
+    "ImageSelector": {
+      "description": "An image by its id (newest installed version) or `id@version`.",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,63}(@[0-9A-Za-z._-]{1,32})?$",
+      "type": "string"
+    },
+    "ImageSource": {
+      "description": "Where an image came from.",
+      "oneOf": [
+        {
+          "const": "catalog",
+          "description": "Luzarix's catalog: a signed manifest and SHA-256 of every file.",
+          "type": "string"
+        },
+        {
+          "const": "imported",
+          "description": "Imported by the user (`images.import`): the user's own build or a compatible image.",
+          "type": "string"
+        }
+      ]
+    },
+    "ImageTarget": {
+      "additionalProperties": false,
+      "description": "Params of the methods that only name an image.",
+      "properties": {
+        "image": {
+          "$ref": "#/$defs/ImageSelector"
+        }
+      },
+      "required": [
+        "image"
+      ],
+      "type": "object"
+    },
+    "ImportParams": {
+      "additionalProperties": false,
+      "description": "Params of `images.import`; the accepted layouts: ADR 0013, and ADR 0047 for a system image.",
+      "properties": {
+        "base": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ImageSelector"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "1.9: `path` is a system image alone (a Generic System Image), raw or sparse, also packed in `gz` or in a `zip`;\nthe result has its system and the kernel, ramdisks and vendor part of this installed image."
+        },
+        "check_boot": {
+          "description": "1.1: boot the image once on a throwaway device and keep the report (`ImageInfo.check`); default `true`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Id to install it under; absent: derived from the image's own properties.",
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "Absolute path of an image folder or archive on this machine; with `base`, of a system image.",
+          "maxLength": 4096,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "ImportProgress": {
+      "additionalProperties": false,
+      "description": "Payload of `image.import_progress`, at most twice a second while an import runs.",
+      "properties": {
+        "path": {
+          "description": "The `path` of the import.",
+          "type": "string"
+        },
+        "percent": {
+          "format": "uint8",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stage": {
+          "description": "`check`, `copy`, `index`; 1.1: `boot`; 1.9: `unpack` before them, for a packed system image.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "stage",
+        "percent"
+      ],
+      "type": "object"
+    },
+    "ImportProxiesParams": {
+      "additionalProperties": false,
+      "description": "Params of `proxies.import`: one proxy per line, as `kind://[user:password@]host:port`, `host:port`,\n`host:port:user:password` or `user:password@host:port`. Empty lines and lines that begin with `#` are left out.",
+      "properties": {
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProxyKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Kind of the lines that name none; absent: `http`."
+        },
+        "text": {
+          "maxLength": 1048576,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
+    "ImportedProxies": {
+      "additionalProperties": false,
+      "description": "Result of `proxies.import`.",
+      "properties": {
+        "added": {
+          "items": {
+            "$ref": "#/$defs/ProxyInfo"
+          },
+          "type": "array"
+        },
+        "skipped": {
+          "description": "The other lines, by number.",
+          "items": {
+            "$ref": "#/$defs/SkippedLine"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "added",
+        "skipped"
+      ],
+      "type": "object"
+    },
+    "JsonRpcVersion": {
+      "description": "The `jsonrpc` member: always `\"2.0\"`.",
+      "enum": [
+        "2.0"
+      ],
+      "type": "string"
+    },
+    "KernelConfig": {
+      "additionalProperties": false,
+      "description": "Kernel parameters appended to the board command line.",
+      "properties": {
+        "extra_cmdline": {
+          "items": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "LaunchParams": {
+      "additionalProperties": false,
+      "description": "Params of `devices.start`.",
+      "properties": {
+        "cold": {
+          "description": "1.9: boot a suspended device instead of going on; what it was suspended with is dropped.",
+          "type": "boolean"
+        },
+        "device": {
+          "$ref": "#/$defs/DeviceSelector"
+        },
+        "stop_with_client": {
+          "description": "1.9: Android is shut down when no connection of a client with this client's name is left for 15 s. For a program whose\ndevices are not to outlive it, however it ends. Counts until the device stops.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "device"
+      ],
+      "type": "object"
+    },
+    "LayerId": {
+      "description": "A layer by its id.",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+      "type": "string"
+    },
+    "LayerInfo": {
+      "additionalProperties": false,
+      "description": "One layer of the user's library.",
+      "properties": {
+        "added_at_ms": {
+          "description": "When it was added, Unix time in milliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "added_permissions": {
+          "description": "Privileged permissions the service added to the package's allowlist.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "api_level": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "arch": {
+          "$ref": "#/$defs/Arch",
+          "description": "Architecture and Android API level the package is for; a device uses the layer only with a matching image."
+        },
+        "devices": {
+          "description": "Devices that use it.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "$ref": "#/$defs/LayerId",
+          "description": "`luz-config` names it in `layers`."
+        },
+        "kind": {
+          "$ref": "#/$defs/LayerKind"
+        },
+        "name": {
+          "description": "The name given to `layers.add`, or the package's own.",
+          "type": "string"
+        },
+        "packages": {
+          "description": "Apps it carries, by package name.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "partitions": {
+          "description": "Partitions the layer adds files to (`product`, `system_ext`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "recipe": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LayerRecipe"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "1.9: set for a layer made from a recipe (ADR 0033)."
+        },
+        "size_bytes": {
+          "description": "Size of the layer image on disk.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "source": {
+          "$ref": "#/$defs/LayerSource"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "arch",
+        "api_level",
+        "partitions",
+        "packages",
+        "added_permissions",
+        "source",
+        "size_bytes",
+        "devices",
+        "added_at_ms"
+      ],
+      "type": "object"
+    },
+    "LayerKind": {
+      "description": "What a layer carries; clients show the limits of `google_services` with it.",
+      "oneOf": [
+        {
+          "const": "google_services",
+          "description": "Google's apps (`com.google.android.gms`): not Play Protect certified, no Play Integrity.",
+          "type": "string"
+        },
+        {
+          "const": "files",
+          "description": "Any other system apps and files.",
+          "type": "string"
+        }
+      ]
+    },
+    "LayerList": {
+      "additionalProperties": false,
+      "description": "Result of `layers.list`.",
+      "properties": {
+        "layers": {
+          "items": {
+            "$ref": "#/$defs/LayerInfo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "layers"
+      ],
+      "type": "object"
+    },
+    "LayerRecipe": {
+      "additionalProperties": false,
+      "description": "What a layer made from a recipe does besides adding files (`LayerInfo.recipe`).",
+      "properties": {
+        "image": {
+          "description": "Id of the image it was made for, when one was named.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "removed": {
+          "description": "Folders of the image's apps its devices do not have, as `/product/app/Calendar`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "setup": {
+          "description": "What its devices apply by themselves; not empty: the image needs the feature `layer_setup`.",
+          "items": {
+            "$ref": "#/$defs/SetupPart"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "removed",
+        "setup"
+      ],
+      "type": "object"
+    },
+    "LayerRemoved": {
+      "additionalProperties": false,
+      "description": "Payload of `layer.removed`.",
+      "properties": {
+        "by": {
+          "description": "Name of the client that deleted it.",
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/$defs/LayerId"
+        }
+      },
+      "required": [
+        "id",
+        "by"
+      ],
+      "type": "object"
+    },
+    "LayerSource": {
+      "additionalProperties": false,
+      "description": "The package a layer was built from.",
+      "properties": {
+        "name": {
+          "description": "File or folder name, without the path.",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "SHA-256 of the file; absent for a folder.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "LayerTarget": {
+      "additionalProperties": false,
+      "description": "Params of the methods that only name a layer.",
+      "properties": {
+        "layer": {
+          "$ref": "#/$defs/LayerId"
+        }
+      },
+      "required": [
+        "layer"
+      ],
+      "type": "object"
+    },
+    "MadeOf": {
+      "additionalProperties": false,
+      "description": "1.9: a user's system image over the board of an installed image (ADR 0047).",
+      "properties": {
+        "base": {
+          "description": "Id of the image whose kernel, ramdisks and vendor part it has; that image cannot be deleted before this one.",
+          "type": "string"
+        },
+        "base_version": {
+          "type": "string"
+        },
+        "build": {
+          "description": "The build id the system states (`ro.build.id`).",
+          "type": "string"
+        },
+        "notes": {
+          "description": "What works differently or not at all, in sentences for the user.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "system": {
+          "description": "Name of the user's file.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "base",
+        "base_version",
+        "system",
+        "build"
+      ],
+      "type": "object"
+    },
+    "MemoryConfig": {
+      "additionalProperties": false,
+      "description": "Guest memory.",
+      "properties": {
+        "size_mib": {
+          "description": "Multiple of 256.",
+          "format": "uint32",
+          "maximum": 65536,
+          "minimum": 1024,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "NetworkAccess": {
+      "additionalProperties": false,
+      "description": "Whether and how the service listens on the network.",
+      "properties": {
+        "certificate_file": {
+          "description": "With the service's own certificate: its file (PEM), for clients that trust exactly this one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "certificate_sha256": {
+          "description": "With `tls`: the SHA-256 of the certificate (DER) in hex, which a client compares.",
+          "pattern": "^[0-9a-f]{64}$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "computer_addresses": {
+          "description": "This computer's addresses, for choosing where to listen: those of its wired and wireless network first, then those\nof a VPN or a virtual switch. Absent without a network.",
+          "items": {
+            "$ref": "#/$defs/ComputerAddress"
+          },
+          "type": "array"
+        },
+        "hosts": {
+          "description": "Names of this computer clients may use besides its addresses.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "listening": {
+          "description": "Address and port it listens on; absent: the network is off.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "origins": {
+          "description": "Web pages that may connect (`https://panel.example`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "problem": {
+          "description": "Why it does not listen although it was asked to, for people.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stream_hosts": {
+          "description": "Where tokens below `manage` may send a screen, besides the client's own address.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "tls": {
+          "description": "Whether clients connect with TLS (`wss://`), always so beyond this computer.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "tls",
+        "origins",
+        "hosts"
+      ],
+      "type": "object"
+    },
+    "NetworkChoice": {
+      "additionalProperties": false,
+      "description": "Params of `access.set_network`: the member `network` of `settings.json` as a whole; what is left out is not set.",
+      "properties": {
+        "certificate": {
+          "description": "A certificate chain of your own (PEM file); together with `key`. Without it the service makes one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hosts": {
+          "description": "Names of this computer clients may use besides its addresses.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "key": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "listen": {
+          "description": "IP address and port to listen on, for example `192.168.1.20:7440`; absent or `null`: the network is off.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "origins": {
+          "description": "Web pages that may connect (`https://panel.example`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "stream_hosts": {
+          "description": "Host names or addresses `stream.start` may send a screen to for tokens below `manage`, besides the client's own\naddress (`media.example`, `192.0.2.40`; without a port).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "tls": {
+          "description": "`true`: TLS on this computer's own address too. Every other address always has it, `false` there is an error.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "NetworkConfig": {
+      "description": "The device's network; absent means Wi-Fi.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "A Wi-Fi access point with its own name per device.",
+          "properties": {
+            "mode": {
+              "const": "wifi",
+              "type": "string"
+            },
+            "proxy": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ProxyUrl"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "proxy_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ProxyId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1.4: a proxy of the service's list (`lea/1` `proxies.*`, ADR 0049) instead of `proxy`."
+            }
+          },
+          "required": [
+            "mode"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A mobile network of a catalog operator: SIM, APN and signal.",
+          "properties": {
+            "country": {
+              "description": "ISO 3166-1 alpha-2 country of the operator.",
+              "pattern": "^[A-Za-z]{2}$",
+              "type": "string"
+            },
+            "generation": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Generation"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Network generation; absent: the newest the operator offers."
+            },
+            "mode": {
+              "const": "mobile",
+              "type": "string"
+            },
+            "number": {
+              "description": "The SIM's phone number; absent: a number of the operator's country, kept by the device.",
+              "pattern": "^\\+?[0-9]{3,15}$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "operator": {
+              "description": "MCC+MNC of the operator; absent: a random nationwide operator of the country.",
+              "pattern": "^[0-9]{5,6}$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "proxy": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ProxyUrl"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "proxy_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ProxyId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1.4: a proxy of the service's list (`lea/1` `proxies.*`, ADR 0049) instead of `proxy`."
+            }
+          },
+          "required": [
+            "mode",
+            "country"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "No network at all.",
+          "properties": {
+            "mode": {
+              "const": "none",
+              "type": "string"
+            }
+          },
+          "required": [
+            "mode"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "NoticeKind": {
+      "description": "What a notice is about.",
+      "oneOf": [
+        {
+          "const": "host_is_full",
+          "description": "More devices run than the computer runs well (`host.check` `limits`).",
+          "type": "string"
+        }
+      ]
+    },
+    "Notification": {
+      "description": "An event from the service; it has no id and gets no answer.",
+      "oneOf": [
+        {
+          "properties": {
+            "method": {
+              "const": "device.added",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/DeviceInfo"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "device.updated",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/DeviceInfo"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "device.state",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/StateChange"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "device.boot_progress",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/DeviceBootProgress"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "device.health",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/DeviceHealth"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "device.graphics",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/DeviceGraphics"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "device.removed",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/DeviceRemoved"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "device.event",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/DeviceEvent"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "image.added",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/ImageInfo"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "image.removed",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/ImageRemoved"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "image.import_progress",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/ImportProgress"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "layer.added",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/LayerInfo"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "layer.removed",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/LayerRemoved"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "layer.add_progress",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/AddProgress"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "stream.state",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/StreamInfo"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "pull.progress",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/PullProgress"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "image.updated",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/ImageInfo"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "image.prepare_progress",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/PrepareProgress"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "proxy.changed",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/Empty"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "jsonrpc": {
+          "$ref": "#/$defs/JsonRpcVersion"
+        }
+      },
+      "required": [
+        "jsonrpc"
+      ],
+      "type": "object"
+    },
+    "OperatorCountry": {
+      "additionalProperties": false,
+      "description": "One country and the public networks a device without a named operator gets one of.",
+      "properties": {
+        "country": {
+          "description": "ISO 3166 alpha-2: `luz-config` `network.country`.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "operators": {
+          "items": {
+            "$ref": "#/$defs/OperatorInfo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "country",
+        "name",
+        "operators"
+      ],
+      "type": "object"
+    },
+    "OperatorInfo": {
+      "additionalProperties": false,
+      "description": "One operator.",
+      "properties": {
+        "name": {
+          "description": "The name the device shows.",
+          "type": "string"
+        },
+        "numeric": {
+          "description": "MCC + MNC (`26201`): `luz-config` `network.operator`.",
+          "type": "string"
+        },
+        "technologies": {
+          "description": "What the network runs, oldest first: `luz-config` `network.generation`.",
+          "items": {
+            "$ref": "#/$defs/Generation"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "numeric",
+        "name",
+        "technologies"
+      ],
+      "type": "object"
+    },
+    "OperatorList": {
+      "additionalProperties": false,
+      "description": "Result of `network.operators`: countries by name.",
+      "properties": {
+        "countries": {
+          "items": {
+            "$ref": "#/$defs/OperatorCountry"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "countries"
+      ],
+      "type": "object"
+    },
+    "OperatorParams": {
+      "additionalProperties": false,
+      "description": "Params of `network.operators`.",
+      "properties": {
+        "country": {
+          "description": "Only this country (ISO 3166 alpha-2, `DE`); absent: every country of the catalog.",
+          "pattern": "^[A-Za-z]{2}$",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "OptionalDevices": {
+      "additionalProperties": false,
+      "description": "Optional `lvb/1` devices switched on or off; absent means the profile default.",
+      "properties": {
+        "balloon": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "ethernet": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "gamepad": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "pvpanic": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "sound": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "uart": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "video_decoding": {
+          "description": "1.4: the host's graphics card decodes the videos of apps (ADR 0041).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "wifi": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PackKind": {
+      "description": "What a catalog item installs.",
+      "oneOf": [
+        {
+          "const": "runtime",
+          "description": "A runtime pack: `luzvm` and its helpers for one host.",
+          "type": "string"
+        },
+        {
+          "const": "image",
+          "description": "An Android image.",
+          "type": "string"
+        }
+      ]
+    },
+    "PowerMode": {
+      "description": "Power mode of the device.",
+      "enum": [
+        "performance",
+        "balanced",
+        "eco"
+      ],
+      "type": "string"
+    },
+    "PrepareParams": {
+      "additionalProperties": false,
+      "description": "Params of `images.prepare` (1.9, ADR 0029).",
+      "properties": {
+        "again": {
+          "description": "Prepare it anew when it already is; without it a prepared image is returned as it is.",
+          "type": "boolean"
+        },
+        "image": {
+          "$ref": "#/$defs/ImageSelector"
+        }
+      },
+      "required": [
+        "image"
+      ],
+      "type": "object"
+    },
+    "PrepareProgress": {
+      "additionalProperties": false,
+      "description": "Payload of `image.prepare_progress` (1.9), at most twice a second and on every stage change.",
+      "properties": {
+        "image": {
+          "description": "Image id.",
+          "type": "string"
+        },
+        "percent": {
+          "description": "Of the stage.",
+          "format": "uint8",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stage": {
+          "description": "`boot`: Android's first start; `settle`: its work after the start; `stop`: it powers off; `keep`: the disk is\nput away.",
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "image",
+        "version",
+        "stage",
+        "percent"
+      ],
+      "type": "object"
+    },
+    "PreparedDisk": {
+      "additionalProperties": false,
+      "description": "1.9: a disk of the image on which Android already did the work of its first start (ADR 0029).",
+      "properties": {
+        "prepared_at_ms": {
+          "description": "Unix time in milliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "size_bytes": {
+          "description": "What it takes on the disk; a device made from it takes as much more.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "prepared_at_ms",
+        "size_bytes"
+      ],
+      "type": "object"
+    },
+    "Problem": {
+      "additionalProperties": false,
+      "description": "One thing that keeps devices from starting (1.8).",
+      "properties": {
+        "id": {
+          "description": "`runtime_program` (no `luzvm`), `runtime_pack` (no runtime pack: `runtime.pull` installs one),\n`images_folder` (no images folder: `images.pull` and `images.import` create it), and of the computer itself (1.9)\n`virtualization_off`, `hypervisor_feature`, `hypervisor_idle`. Unknown ids are shown by their message.",
+          "type": "string"
+        },
+        "message": {
+          "description": "For people, in English.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "message"
+      ],
+      "type": "object"
+    },
+    "Profile": {
+      "description": "Usage profile of a device.",
+      "oneOf": [
+        {
+          "const": "minimal",
+          "description": "Weak PCs (6 GB RAM, 3 CPU, no GPU): one device.",
+          "type": "string"
+        },
+        {
+          "const": "automation",
+          "description": "Luzarix scenarios, many devices, no window.",
+          "type": "string"
+        },
+        {
+          "const": "testing",
+          "description": "App testing: full hardware and signals, snapshots, faults.",
+          "type": "string"
+        },
+        {
+          "const": "performance",
+          "description": "Heavy apps and games (stage B7).",
+          "type": "string"
+        }
+      ]
+    },
+    "ProfileInfo": {
+      "additionalProperties": false,
+      "description": "One profile.",
+      "properties": {
+        "cpu_limit": {
+          "description": "The most virtual processors a device of the profile may have.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "defaults": {
+          "$ref": "#/$defs/ProfileValues"
+        },
+        "id": {
+          "$ref": "#/$defs/Profile",
+          "description": "`luz-config` `profile`."
+        }
+      },
+      "required": [
+        "id",
+        "cpu_limit",
+        "defaults"
+      ],
+      "type": "object"
+    },
+    "ProfileLimit": {
+      "additionalProperties": false,
+      "description": "One profile on this computer (1.9).",
+      "properties": {
+        "bound_by": {
+          "$ref": "#/$defs/Bound",
+          "description": "What runs out first."
+        },
+        "cpus": {
+          "description": "The size a device of the profile gets when it is created here.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "fits_at_once": {
+          "description": "How many such devices run at once before the computer gets slow.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "memory_mib": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "profile": {
+          "$ref": "#/$defs/Profile"
+        }
+      },
+      "required": [
+        "profile",
+        "cpus",
+        "memory_mib",
+        "fits_at_once",
+        "bound_by"
+      ],
+      "type": "object"
+    },
+    "ProfileList": {
+      "additionalProperties": false,
+      "description": "Result of `profiles.list`, from the least demanding profile.",
+      "properties": {
+        "profiles": {
+          "items": {
+            "$ref": "#/$defs/ProfileInfo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "profiles"
+      ],
+      "type": "object"
+    },
+    "ProfileValues": {
+      "additionalProperties": false,
+      "description": "The profile's values as members of `luz-config`: a client puts them into a new device's configuration as they are.",
+      "properties": {
+        "cpu": {
+          "$ref": "#/$defs/CpuConfig"
+        },
+        "devices": {
+          "$ref": "#/$defs/OptionalDevices"
+        },
+        "disks": {
+          "$ref": "#/$defs/DiskConfig"
+        },
+        "display": {
+          "$ref": "#/$defs/DisplayConfig"
+        },
+        "gpu": {
+          "$ref": "#/$defs/GpuConfig"
+        },
+        "memory": {
+          "$ref": "#/$defs/MemoryConfig"
+        },
+        "power_mode": {
+          "$ref": "#/$defs/PowerMode"
+        }
+      },
+      "required": [
+        "cpu",
+        "memory",
+        "display",
+        "gpu",
+        "devices",
+        "disks",
+        "power_mode"
+      ],
+      "type": "object"
+    },
+    "ProxyCheck": {
+      "additionalProperties": false,
+      "description": "What a check found. A proxy that does not work is a result, not an error of the call.",
+      "properties": {
+        "checked_at_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "city": {
+          "description": "City of `exit_ip`, in English. This and what follows is known as far as services told it (ADR 0052).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "country": {
+          "description": "ISO 3166-1 alpha-2 country of `exit_ip`.",
+          "pattern": "^[A-Z]{2}$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "error": {
+          "description": "Why it failed, for people.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "exit_ip": {
+          "description": "The address the internet sees; absent although `ok`: it could not be learnt.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "exit_lasts_s": {
+          "description": "The shortest time, in seconds, after which checks saw the proxy leave by another address without having been asked\nto; 0: each connection has another one. Absent: no such change was seen.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "latency_ms": {
+          "description": "Until a connection through the proxy is open.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "location": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExitLocation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The middle of that city."
+        },
+        "network": {
+          "description": "Number and name of the network `exit_ip` belongs to: `AS64500 Example Networks`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ok": {
+          "description": "A device would reach the internet through it.",
+          "type": "boolean"
+        },
+        "system": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExitSystem"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The system sites see: that of the computer or phone the proxy leaves by, not that of the device."
+        },
+        "time_zone": {
+          "description": "IANA time zone of `exit_ip`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "udp": {
+          "description": "It carries UDP (`socks5` only): QUIC and calls of apps work. Without it their UDP is dropped, never sent around.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ok",
+        "checked_at_ms",
+        "udp"
+      ],
+      "type": "object"
+    },
+    "ProxyId": {
+      "description": "A proxy of the service's list (UUID).",
+      "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "ProxyInfo": {
+      "additionalProperties": false,
+      "description": "One proxy of the list.",
+      "properties": {
+        "can_rotate": {
+          "description": "It has a rotation link: `proxies.rotate` works.",
+          "type": "boolean"
+        },
+        "devices": {
+          "description": "Ids of the devices whose configuration names it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "has_password": {
+          "type": "boolean"
+        },
+        "host": {
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/$defs/ProxyId"
+        },
+        "kind": {
+          "$ref": "#/$defs/ProxyKind"
+        },
+        "last_check": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProxyCheck"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last check of this address; absent: not checked since it was added or changed."
+        },
+        "name": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProxyName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "port": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "problem": {
+          "description": "Why no device can use it, for people: its password was sealed by another user or on another computer.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "username": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "host",
+        "port",
+        "has_password",
+        "can_rotate",
+        "devices"
+      ],
+      "type": "object"
+    },
+    "ProxyKind": {
+      "description": "Kind of upstream proxy.",
+      "oneOf": [
+        {
+          "enum": [
+            "http",
+            "socks5"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "socks4",
+          "description": "1.10: TCP only, like `http`; the device's UDP is dropped, never sent around the proxy.",
+          "type": "string"
+        }
+      ]
+    },
+    "ProxyList": {
+      "additionalProperties": false,
+      "description": "Result of `proxies.list`, in the order they were added.",
+      "properties": {
+        "proxies": {
+          "items": {
+            "$ref": "#/$defs/ProxyInfo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "proxies"
+      ],
+      "type": "object"
+    },
+    "ProxyName": {
+      "description": "The name of a proxy, for people; two may have the same.",
+      "pattern": "^[^\\s\\x00-\\x1f\\x7f](?:[^\\x00-\\x1f\\x7f]{0,62}[^\\s\\x00-\\x1f\\x7f])?$",
+      "type": "string"
+    },
+    "ProxyUrl": {
+      "description": "Upstream proxy for all of the device's traffic:\n`http://`, `socks4://` or `socks5://`, with optional `user:password@`.",
+      "pattern": "^(http|socks4|socks5)://([^@/\\s]+@)?[^@/\\s:]+:[0-9]{1,5}$",
+      "type": "string"
+    },
+    "PullImageParams": {
+      "additionalProperties": false,
+      "description": "Params of `images.pull`.",
+      "properties": {
+        "image": {
+          "description": "Image id of the catalog (`android-17-x86_64-luz`).",
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+          "type": "string"
+        },
+        "version": {
+          "description": "A version the newest catalog lists; absent: its newest.",
+          "pattern": "^[0-9A-Za-z._-]{1,32}$",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "image"
+      ],
+      "type": "object"
+    },
+    "PullProgress": {
+      "additionalProperties": false,
+      "description": "Payload of `pull.progress`: at most twice a second and on every stage change.",
+      "properties": {
+        "bytes": {
+          "description": "Bytes done of the stage: downloaded in `download`, written in `unpack`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "item": {
+          "description": "`<id>@<version>`.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/PackKind"
+        },
+        "percent": {
+          "format": "uint8",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stage": {
+          "description": "`manifest`, `download`, `unpack`, `install`.",
+          "type": "string"
+        },
+        "total": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "item",
+        "kind",
+        "stage",
+        "percent",
+        "bytes",
+        "total"
+      ],
+      "type": "object"
+    },
+    "PullRuntimeParams": {
+      "additionalProperties": false,
+      "description": "Params of `runtime.pull`.",
+      "properties": {
+        "version": {
+          "description": "A version the newest catalog lists; absent: its newest runtime pack for this host.",
+          "pattern": "^[0-9A-Za-z._-]{1,32}$",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PullTarget": {
+      "additionalProperties": false,
+      "description": "Params of `pull.cancel`.",
+      "properties": {
+        "item": {
+          "description": "The pull's item as `pull.progress` names it (`android-17-x86_64-luz@2026.12.6`).",
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "item"
+      ],
+      "type": "object"
+    },
+    "RecipeApp": {
+      "additionalProperties": false,
+      "description": "An app of a recipe.",
+      "properties": {
+        "install": {
+          "$ref": "#/$defs/AppInstall"
+        },
+        "package": {
+          "type": "string"
+        },
+        "version_name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "package",
+        "version_name",
+        "install"
+      ],
+      "type": "object"
+    },
+    "RecipeNote": {
+      "additionalProperties": false,
+      "description": "One refusal or warning about a recipe.",
+      "properties": {
+        "line": {
+          "description": "The line of `recipe.json`, from 1.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "member": {
+          "description": "The member it is about, as `files[2].to`; empty: the file as a whole.",
+          "type": "string"
+        },
+        "message": {
+          "description": "The reason for people.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "line",
+        "member",
+        "message"
+      ],
+      "type": "object"
+    },
+    "RecipeParams": {
+      "additionalProperties": false,
+      "description": "Params of `layers.check`.",
+      "properties": {
+        "image": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ImageSelector"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The installed image to check against; absent: the one the recipe names."
+        },
+        "path": {
+          "description": "Absolute path of the folder with `recipe.json` on this machine.",
+          "maxLength": 4096,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "RecipeReport": {
+      "additionalProperties": false,
+      "description": "Result of `layers.check`: what the layer would hold. It can be built when `problems` is empty.",
+      "properties": {
+        "apps": {
+          "items": {
+            "$ref": "#/$defs/RecipeApp"
+          },
+          "type": "array"
+        },
+        "files": {
+          "description": "Number of files besides the apps.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "The recipe's name; empty when its text cannot be read.",
+          "type": "string"
+        },
+        "problems": {
+          "items": {
+            "$ref": "#/$defs/RecipeNote"
+          },
+          "type": "array"
+        },
+        "removed": {
+          "description": "Folders of the image's apps the device would not have, as `/product/app/Calendar`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "scripts": {
+          "description": "Scripts the device would run as root, as the recipe names them.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "setup": {
+          "description": "What the device would have to apply by itself: the image needs the feature `layer_setup` for it.",
+          "items": {
+            "$ref": "#/$defs/SetupPart"
+          },
+          "type": "array"
+        },
+        "size_bytes": {
+          "description": "Size of all files the recipe names.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "warnings": {
+          "items": {
+            "$ref": "#/$defs/RecipeNote"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "problems",
+        "warnings",
+        "apps",
+        "files",
+        "removed",
+        "scripts",
+        "setup",
+        "size_bytes"
+      ],
+      "type": "object"
+    },
+    "RecoveryConfig": {
+      "additionalProperties": false,
+      "description": "When the service starts a device again on its own (ADR 0046).",
+      "properties": {
+        "after_failure": {
+          "description": "A booted device whose virtual machine ended by a failure (a lost graphics card, a crash). Absent: on.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "when_frozen": {
+          "description": "A booted device that answers nothing for 60 seconds is ended and started again. Absent: off.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "RefreshParams": {
+      "additionalProperties": false,
+      "description": "Params of `layers.refresh` (1.3, ADR 0016): a new layer from `layer` and the newer versions of its apps that\nupdated themselves on `device` (running, using the layer).",
+      "properties": {
+        "device": {
+          "$ref": "#/$defs/DeviceSelector"
+        },
+        "layer": {
+          "$ref": "#/$defs/LayerId"
+        },
+        "name": {
+          "description": "Shown name of the new layer; absent: the old one's with the day.",
+          "maxLength": 64,
+          "minLength": 1,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "layer",
+        "device"
+      ],
+      "type": "object"
+    },
+    "Request": {
+      "description": "A method call from a client.",
+      "oneOf": [
+        {
+          "properties": {
+            "method": {
+              "const": "session.hello",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/HelloParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "service.info",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "service.shutdown",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/ShutdownParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "host.check",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/CheckParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "images.list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "images.info",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/ImageTarget"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "images.import",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/ImportParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "images.delete",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/ImageTarget"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "layers.list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "layers.add",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/AddParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "layers.delete",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/LayerTarget"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "layers.refresh",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/RefreshParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "layers.check",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/RecipeParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "layers.build",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/BuildParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "layers.build_cancel",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/BuildTarget"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "devices.list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "devices.get",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/DeviceTarget"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "devices.create",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/CreateParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "devices.update",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/UpdateParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "devices.delete",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/DeviceAction"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "devices.clone",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/CloneParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "devices.start",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/LaunchParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "devices.stop",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/StopParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "devices.kill",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/DeviceAction"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "devices.diagnose",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/DiagnoseParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "devices.suspend",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/DeviceAction"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "snapshots.list",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/DeviceTarget"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "snapshots.save",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/SnapshotParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "snapshots.load",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/SnapshotParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "snapshots.delete",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/SnapshotParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "device.call",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/CallParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "device.subscribe",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/SubscribeParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "device.endpoint",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/DeviceTarget"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "stream.start",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/StartParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "stream.stop",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/StreamTarget"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "stream.list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "catalog.list",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/CatalogParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "images.pull",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/PullImageParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "runtime.list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "runtime.pull",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/PullRuntimeParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "pull.cancel",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/PullTarget"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "network.operators",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/OperatorParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "profiles.list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "images.prepare",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/PrepareParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "images.prepare_cancel",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/ImageTarget"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "images.prepared_delete",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/ImageTarget"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "proxies.list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "proxies.add",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/AddProxyParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "proxies.import",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/ImportProxiesParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "proxies.update",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/UpdateProxyParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "proxies.delete",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/DeleteProxyParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "proxies.check",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/CheckProxyParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "proxies.rotate",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/RotateProxyParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "access.list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "access.add",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/TokenRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "access.remove",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/TokenTarget"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "access.set_network",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/NetworkChoice"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "jsonrpc": {
+          "$ref": "#/$defs/JsonRpcVersion"
+        },
+        "request_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RequestId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Correlation id of one operation across the client, `luzd`, LVMP and their logs. With it a retry is\nanswered once: the service keeps the responses of the last 256 request ids for 10 minutes."
+        }
+      },
+      "required": [
+        "jsonrpc",
+        "id"
+      ],
+      "type": "object"
+    },
+    "RequestId": {
+      "description": "Correlation id of one operation across the engine, `luzvm` and their logs.\nA retry of the same operation reuses it, and the server answers it only once.",
+      "maxLength": 64,
+      "minLength": 1,
+      "type": "string"
+    },
+    "Response": {
+      "description": "The answer to one request.",
+      "oneOf": [
+        {
+          "description": "Method result; its schema is named by `x-lea-methods` in `docs/api.schema.json`.",
+          "properties": {
+            "result": true
+          },
+          "required": [
+            "result"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "error": {
+              "$ref": "#/$defs/ErrorObject"
+            }
+          },
+          "required": [
+            "error"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Id of the request; `null` only when the request could not be parsed."
+        },
+        "jsonrpc": {
+          "$ref": "#/$defs/JsonRpcVersion"
+        },
+        "request_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RequestId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Echo of the request's `request_id`, when it had one."
+        }
+      },
+      "required": [
+        "jsonrpc"
+      ],
+      "type": "object"
+    },
+    "Restart": {
+      "additionalProperties": false,
+      "description": "A start the service began on its own (1.5, ADR 0021).",
+      "properties": {
+        "after_ms": {
+          "description": "The pause before this start, in milliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "attempt": {
+          "description": "This restart's number in the current window, from 1.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "of": {
+          "description": "How many restarts the window allows.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "attempt",
+        "of",
+        "after_ms"
+      ],
+      "type": "object"
+    },
+    "Rights": {
+      "description": "What the clients with a token may do; each level contains the one before it (ADR 0044).",
+      "oneOf": [
+        {
+          "const": "view",
+          "description": "See the devices, their states and events, the screen as a stream, statistics.",
+          "type": "string"
+        },
+        {
+          "const": "control",
+          "description": "And work in them: input, clipboard, position, network conditions, start and stop.",
+          "type": "string"
+        },
+        {
+          "const": "manage",
+          "description": "And everything else a client over the network may do: create, change, clone, delete, images, layers, downloads.",
+          "type": "string"
+        }
+      ]
+    },
+    "RotateProxyParams": {
+      "additionalProperties": false,
+      "description": "Params of `proxies.rotate`.",
+      "properties": {
+        "proxy": {
+          "$ref": "#/$defs/ProxyId"
+        },
+        "service": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckService"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "As in `proxies.check`."
+        }
+      },
+      "required": [
+        "proxy"
+      ],
+      "type": "object"
+    },
+    "RotateUrl": {
+      "description": "A link that makes the proxy change its exit address (mobile proxies): called with `GET`, not through the proxy.",
+      "pattern": "^https?://[^\\s\\x00-\\x1f\\x7f]{1,2000}$",
+      "type": "string"
+    },
+    "RuntimeInUse": {
+      "additionalProperties": false,
+      "description": "The runtime pack devices start with now; a running device keeps the one it started with.",
+      "properties": {
+        "origin": {
+          "$ref": "#/$defs/RuntimeOrigin"
+        },
+        "path": {
+          "description": "Its folder; empty for a token below `manage` (1.9).",
+          "type": "string"
+        },
+        "version": {
+          "description": "Absent when the folder has no `pack.json`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "origin",
+        "path"
+      ],
+      "type": "object"
+    },
+    "RuntimeInfo": {
+      "additionalProperties": false,
+      "description": "One installed runtime pack.",
+      "properties": {
+        "id": {
+          "description": "`runtime-<os>-<arch>`.",
+          "type": "string"
+        },
+        "in_use": {
+          "description": "Devices start with this pack now.",
+          "type": "boolean"
+        },
+        "installed_at_ms": {
+          "description": "When it was installed, Unix time in milliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "description": "Its folder (`<data>/runtime-packs/<version>`); empty for a token below `manage` (1.9).",
+          "type": "string"
+        },
+        "size_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "path",
+        "size_bytes",
+        "installed_at_ms",
+        "in_use"
+      ],
+      "type": "object"
+    },
+    "RuntimeList": {
+      "additionalProperties": false,
+      "description": "Result of `runtime.list`: newest first.",
+      "properties": {
+        "in_use": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RuntimeInUse"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent when no runtime pack is installed or named: devices cannot start."
+        },
+        "runtimes": {
+          "items": {
+            "$ref": "#/$defs/RuntimeInfo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "runtimes"
+      ],
+      "type": "object"
+    },
+    "RuntimeOrigin": {
+      "description": "Where the runtime pack in use comes from.",
+      "oneOf": [
+        {
+          "const": "installed",
+          "description": "The newest installed pack.",
+          "type": "string"
+        },
+        {
+          "const": "settings",
+          "description": "The setting `crosvm`.",
+          "type": "string"
+        },
+        {
+          "const": "development",
+          "description": "A development checkout's own build.",
+          "type": "string"
+        }
+      ]
+    },
+    "ServiceInfo": {
+      "additionalProperties": false,
+      "description": "Result of `service.info`.",
+      "properties": {
+        "clients": {
+          "description": "Clients connected now, this one included.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "data_dir": {
+          "description": "The user's data folder: devices, images, settings, logs. Empty for a token below `manage` (1.9).",
+          "type": "string"
+        },
+        "devices": {
+          "$ref": "#/$defs/DeviceCounts"
+        },
+        "host": {
+          "$ref": "#/$defs/HostInfo"
+        },
+        "images_dir": {
+          "default": "",
+          "description": "The folder images are installed into, one folder per image id (1.8); empty from an older service and for a token\nbelow `manage`.",
+          "type": "string"
+        },
+        "problems": {
+          "default": [],
+          "description": "What is missing for devices to start (1.8); empty: they can. An older service leaves it out.",
+          "items": {
+            "$ref": "#/$defs/Problem"
+          },
+          "type": "array"
+        },
+        "runtime": {
+          "description": "What runs the devices: `luzvm`.",
+          "type": "string"
+        },
+        "server": {
+          "description": "Service name and version (`luzd/0.1.0`).",
+          "type": "string"
+        },
+        "started_at_ms": {
+          "description": "When the service started, Unix time in milliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "versions": {
+          "description": "API versions the service speaks.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "server",
+        "versions",
+        "host",
+        "data_dir",
+        "devices",
+        "clients",
+        "started_at_ms",
+        "runtime"
+      ],
+      "type": "object"
+    },
+    "SetupPart": {
+      "description": "A part of a recipe that the device applies by itself.",
+      "oneOf": [
+        {
+          "enum": [
+            "properties",
+            "settings",
+            "scripts"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "apps",
+          "description": "Apps installed as the user's.",
+          "type": "string"
+        }
+      ]
+    },
+    "ShutdownParams": {
+      "additionalProperties": false,
+      "description": "Params of `service.shutdown`.",
+      "properties": {
+        "stop_devices": {
+          "description": "Stop every running device first; without it the call fails with `busy` while devices run.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "SkippedLine": {
+      "additionalProperties": false,
+      "description": "A line that gave no new proxy.",
+      "properties": {
+        "line": {
+          "description": "From 1.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "listed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProxyId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The same proxy of the list, its password included, when that is the reason."
+        },
+        "reason": {
+          "description": "For people; never the line itself.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "line",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "SnapshotInfo": {
+      "additionalProperties": false,
+      "description": "One saved snapshot.",
+      "properties": {
+        "created_at": {
+          "description": "RFC 3339 time of saving.",
+          "type": "string"
+        },
+        "format_version": {
+          "description": "Snapshot format version (`docs/snapshot.md`).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "memory": {
+          "default": false,
+          "description": "Whether the running Android is in it; a snapshot of the disk alone starts with a boot.",
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "problem": {
+          "description": "Why nothing can start from it (damaged, another format), for people; it can still be deleted.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "size_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "size_bytes",
+        "created_at",
+        "format_version"
+      ],
+      "type": "object"
+    },
+    "SnapshotList": {
+      "additionalProperties": false,
+      "description": "Result of `snapshot.list`.",
+      "properties": {
+        "snapshots": {
+          "items": {
+            "$ref": "#/$defs/SnapshotInfo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "snapshots"
+      ],
+      "type": "object"
+    },
+    "SnapshotParams": {
+      "additionalProperties": false,
+      "description": "Params of `snapshots.save`, `snapshots.load` and `snapshots.delete`: `force` is needed when another client created\nthe device.",
+      "properties": {
+        "device": {
+          "$ref": "#/$defs/DeviceSelector"
+        },
+        "force": {
+          "type": "boolean"
+        },
+        "name": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "device",
+        "name"
+      ],
+      "type": "object"
+    },
+    "StartParams": {
+      "additionalProperties": false,
+      "description": "Params of `stream.start`.",
+      "properties": {
+        "bitrate_kbps": {
+          "description": "Video bitrate, kbit/s; default 4000.",
+          "format": "uint32",
+          "maximum": 20000,
+          "minimum": 200,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "codec": {
+          "$ref": "#/$defs/CodecChoice",
+          "description": "The codec of the picture (1.9), H.264 when left out. A named one is the only one offered: a server that refuses it ends the stream with\n`server`. `not_supported` when it is HEVC or AV1 and no hardware encoder for it runs here (`host.check` `encoders`)."
+        },
+        "device": {
+          "$ref": "#/$defs/DeviceSelector"
+        },
+        "fps": {
+          "description": "Frames per second at most; default 30.",
+          "format": "uint8",
+          "maximum": 60,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "sound": {
+          "description": "What the device plays too, as a second track (1.9). `not_supported` when the device gives no sound.",
+          "type": "boolean"
+        },
+        "token": {
+          "description": "Bearer token of the WHIP endpoint; never returned or logged.",
+          "maxLength": 4096,
+          "minLength": 1,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "description": "The WHIP endpoint the offer is posted to (`http://…` or `https://…`). With a token below `manage` (1.9) its host is\nthe client's own address or one of `network.stream_hosts`.",
+          "maxLength": 2048,
+          "minLength": 8,
+          "pattern": "^https?://",
+          "type": "string"
+        }
+      },
+      "required": [
+        "device",
+        "url"
+      ],
+      "type": "object"
+    },
+    "StateChange": {
+      "additionalProperties": false,
+      "description": "Payload of `device.state`.",
+      "properties": {
+        "boot_ms": {
+          "description": "With `running`: how long the boot took.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "by": {
+          "description": "Name of the client whose call caused the change; absent when the device changed on its own.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cause": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StopCause"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "1.5: with `stopped` when the device ended on its own for a known cause (ADR 0021)."
+        },
+        "device": {
+          "description": "Device id.",
+          "type": "string"
+        },
+        "error": {
+          "description": "With `stopped` after a failure: why.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "restart": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Restart"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "1.5: with the `starting` the service begins on its own after such an end (`by` absent, ADR 0021)."
+        },
+        "state": {
+          "$ref": "#/$defs/DeviceState"
+        }
+      },
+      "required": [
+        "device",
+        "state"
+      ],
+      "type": "object"
+    },
+    "StopCause": {
+      "description": "Why a device ended on its own (1.5, ADR 0021).",
+      "oneOf": [
+        {
+          "const": "gpu_lost",
+          "description": "The host's graphics card was reset or removed under the device; a booted device is started again.",
+          "type": "string"
+        },
+        {
+          "const": "vm_failed",
+          "description": "1.9: a process of the virtual machine, or the runtime that runs it, ended with an error or crashed (ADR 0046).",
+          "type": "string"
+        },
+        {
+          "const": "not_responding",
+          "description": "1.9: the device answered nothing and the service ended it (`recovery.when_frozen`, ADR 0046).",
+          "type": "string"
+        }
+      ]
+    },
+    "StopParams": {
+      "additionalProperties": false,
+      "description": "Params of `devices.stop`: Android shuts down cleanly; after `timeout_ms` the VM is killed.",
+      "properties": {
+        "device": {
+          "$ref": "#/$defs/DeviceSelector"
+        },
+        "force": {
+          "type": "boolean"
+        },
+        "timeout_ms": {
+          "format": "uint32",
+          "maximum": 120000,
+          "minimum": 1000,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "device"
+      ],
+      "type": "object"
+    },
+    "StreamInfo": {
+      "additionalProperties": false,
+      "description": "A stream (`stream.start`, `stream.list`, event `stream.state`).",
+      "properties": {
+        "bitrate_kbps": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "codec": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VideoCodec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The codec that is sent (1.9), known once the server has answered."
+        },
+        "device": {
+          "description": "The device's id.",
+          "type": "string"
+        },
+        "encoder": {
+          "description": "The encoder's name, once it runs.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "error": {
+          "description": "What failed, for people (with `server` and `error`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fps": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "frames": {
+          "description": "Frames sent so far.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "hardware": {
+          "description": "Whether the encoder is a hardware one.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "latency": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StreamLatency"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How long the last frames took to leave (1.7); known once frames are sent."
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EndReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "With `ended`."
+        },
+        "sound": {
+          "default": false,
+          "description": "Whether the stream carries what the device plays (1.9). It becomes `false` when the server refuses the sound; the\npicture goes on.",
+          "type": "boolean"
+        },
+        "sound_error": {
+          "description": "Why there is no sound though it was asked for, for people (1.9).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StreamSource"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Known with `encoder`."
+        },
+        "started_at_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/StreamState"
+        },
+        "url": {
+          "description": "For a token below `manage` (1.9) without the path, which often is a secret of the media server.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "device",
+        "url",
+        "state",
+        "fps",
+        "bitrate_kbps",
+        "frames",
+        "started_at_ms"
+      ],
+      "type": "object"
+    },
+    "StreamLatency": {
+      "additionalProperties": false,
+      "description": "From a frame's publication in the device's frame ring (its `time_us`) to the moment its encoded picture is\nhanded to WebRTC, over the last frames sent (1.7): the wait for the next frame slot at `fps`, the colour\nconversion and the encoder. The network and the receiver's buffer come on top.",
+      "properties": {
+        "frames": {
+          "description": "How many of the last frames the figures cover (at most 64).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "p50_us": {
+          "description": "Median, microseconds.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "p95_us": {
+          "description": "95th percentile, microseconds.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "p50_us",
+        "p95_us",
+        "frames"
+      ],
+      "type": "object"
+    },
+    "StreamList": {
+      "additionalProperties": false,
+      "description": "Result of `stream.list`.",
+      "properties": {
+        "streams": {
+          "items": {
+            "$ref": "#/$defs/StreamInfo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "streams"
+      ],
+      "type": "object"
+    },
+    "StreamSource": {
+      "description": "Where a stream's frames come from.",
+      "oneOf": [
+        {
+          "const": "textures",
+          "description": "The GPU device's shared textures: NV12 and the encoder on the GPU, no pixel through the CPU.",
+          "type": "string"
+        },
+        {
+          "const": "pixels",
+          "description": "Pixels of the frame ring (a device drawn by the processor): NV12 on the CPU.",
+          "type": "string"
+        }
+      ]
+    },
+    "StreamState": {
+      "description": "A stream's life: `connecting` → `live` → `ended`.",
+      "oneOf": [
+        {
+          "const": "connecting",
+          "description": "The offer is posted, the WebRTC session is being set up.",
+          "type": "string"
+        },
+        {
+          "const": "live",
+          "description": "Frames are sent.",
+          "type": "string"
+        },
+        {
+          "const": "ended",
+          "description": "Over; `reason` says why.",
+          "type": "string"
+        }
+      ]
+    },
+    "StreamTarget": {
+      "additionalProperties": false,
+      "description": "Params of `stream.stop`.",
+      "properties": {
+        "stream": {
+          "description": "The stream's id from `stream.start`.",
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "stream"
+      ],
+      "type": "object"
+    },
+    "SubscribeParams": {
+      "additionalProperties": false,
+      "description": "Params of `device.subscribe`: the LVMP events of a device this connection receives as `device.event`.\nThe list replaces the previous one for that device; an empty list ends the subscription. A stopped\ndevice keeps the subscription and its events flow again when it runs.",
+      "properties": {
+        "device": {
+          "$ref": "#/$defs/DeviceSelector"
+        },
+        "events": {
+          "description": "LVMP event names (`vm.guest_panic`, `agent.health_changed`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "device",
+        "events"
+      ],
+      "type": "object"
+    },
+    "TokenAdded": {
+      "additionalProperties": false,
+      "description": "Result of `access.add`. The token is shown here and never again: the service keeps its SHA-256 only.",
+      "properties": {
+        "created_at_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "devices": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "name": {
+          "$ref": "#/$defs/TokenName"
+        },
+        "rights": {
+          "$ref": "#/$defs/Rights"
+        },
+        "token": {
+          "description": "`luz_` and 256 random bits in hex. Whoever has it can do what its level allows.",
+          "pattern": "^luz_[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "token",
+        "created_at_ms",
+        "rights"
+      ],
+      "type": "object"
+    },
+    "TokenInfo": {
+      "additionalProperties": false,
+      "description": "One token, without the token.",
+      "properties": {
+        "connections": {
+          "description": "Clients signed in with it now.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "created_at_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "devices": {
+          "description": "Ids of the devices it is for; absent: every device. A deleted device stays in the list.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "last_used_at_ms": {
+          "description": "When a client last signed in with it; absent: never.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "$ref": "#/$defs/TokenName"
+        },
+        "rights": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rights"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent: what is kept of the token is nothing this service knows, and nobody gets in with it."
+        }
+      },
+      "required": [
+        "name",
+        "created_at_ms",
+        "connections"
+      ],
+      "type": "object"
+    },
+    "TokenName": {
+      "description": "Name of a token: which program or computer it was made for.",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+      "type": "string"
+    },
+    "TokenRequest": {
+      "additionalProperties": false,
+      "description": "Params of `access.add`. What a token may do is fixed for its life.",
+      "properties": {
+        "devices": {
+          "description": "Ids of the devices it is for: no other device exists for its clients. With `view` and `control` only. Absent: every\ndevice, also those made later.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "name": {
+          "$ref": "#/$defs/TokenName"
+        },
+        "rights": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rights"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent: `manage`."
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "TokenTarget": {
+      "additionalProperties": false,
+      "description": "Params of the methods that name a token.",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/TokenName"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "TraceCategory": {
+      "description": "A part of what Android does. The device knows what to record for each; a client cannot ask for anything else.",
+      "oneOf": [
+        {
+          "const": "graphics",
+          "description": "Frames: the apps' drawing, SurfaceFlinger, which frame came late and why.",
+          "type": "string"
+        },
+        {
+          "const": "input",
+          "description": "Touches and keys on their way to the app.",
+          "type": "string"
+        },
+        {
+          "const": "scheduling",
+          "description": "Which thread runs when and what wakes it.",
+          "type": "string"
+        },
+        {
+          "const": "memory",
+          "description": "Memory of the processes and of the system.",
+          "type": "string"
+        },
+        {
+          "const": "binder",
+          "description": "Calls between processes.",
+          "type": "string"
+        }
+      ]
+    },
+    "TraceParams": {
+      "additionalProperties": false,
+      "description": "Params of `agent.trace`.",
+      "properties": {
+        "categories": {
+          "description": "What is recorded; empty or absent: all of it.",
+          "items": {
+            "$ref": "#/$defs/TraceCategory"
+          },
+          "maxItems": 5,
+          "type": "array"
+        },
+        "duration_ms": {
+          "format": "uint32",
+          "maximum": 60000,
+          "minimum": 1000,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "duration_ms"
+      ],
+      "type": "object"
+    },
+    "UpdateParams": {
+      "additionalProperties": false,
+      "description": "Params of `devices.update`: only the members given change. A new `config` replaces the old one whole\nand needs the device stopped.",
+      "properties": {
+        "config": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DeviceConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "device": {
+          "$ref": "#/$defs/DeviceSelector"
+        },
+        "force": {
+          "type": "boolean"
+        },
+        "labels": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "maxLength": 256,
+                "type": "string"
+              },
+              "maxProperties": 32,
+              "propertyNames": {
+                "pattern": "^[a-z0-9]([a-z0-9._/-]{0,62}[a-z0-9])?$"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DeviceName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "device"
+      ],
+      "type": "object"
+    },
+    "UpdateProxyParams": {
+      "additionalProperties": false,
+      "description": "Params of `proxies.update`; what is absent stays.",
+      "properties": {
+        "name": {
+          "description": "An empty text takes the name away.",
+          "maxLength": 64,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "proxy": {
+          "$ref": "#/$defs/ProxyId"
+        },
+        "rotate_url": {
+          "description": "An empty text takes the link away.",
+          "maxLength": 2008,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProxyUrl"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Address and user. Without a password in it the stored one stays, as long as host and user name are the same."
+        }
+      },
+      "required": [
+        "proxy"
+      ],
+      "type": "object"
+    },
+    "VideoCodec": {
+      "description": "How a picture is encoded (1.9).",
+      "oneOf": [
+        {
+          "const": "h264",
+          "description": "H.264 Main: every player knows it.",
+          "type": "string"
+        },
+        {
+          "const": "hevc",
+          "description": "HEVC Main.",
+          "type": "string"
+        },
+        {
+          "const": "av1",
+          "description": "AV1 Main.",
+          "type": "string"
+        }
+      ]
+    },
+    "VideoEncoder": {
+      "additionalProperties": false,
+      "description": "An encoder of this computer (1.9).",
+      "properties": {
+        "codec": {
+          "$ref": "#/$defs/VideoCodec"
+        },
+        "hardware": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "codec",
+        "name",
+        "hardware"
+      ],
+      "type": "object"
+    },
+    "VmGraphics": {
+      "additionalProperties": false,
+      "description": "`vm.status` `graphics` (1.8): how the running device draws.",
+      "properties": {
+        "fallback": {
+          "description": "Set when `auto` found a GPU and could not use it: what went wrong. Clients show it as a notice.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gpu": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GpuInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The host GPU that renders, with `gpu` (boxed: device events stay small)."
+        },
+        "mode": {
+          "$ref": "#/$defs/GraphicsMode"
+        },
+        "reason": {
+          "description": "Why this mode, in English (`chosen`, the GPU's name, `no hardware GPU with Vulkan`, …).",
+          "type": "string"
+        },
+        "requested": {
+          "$ref": "#/$defs/GraphicsChoice"
+        }
+      },
+      "required": [
+        "requested",
+        "mode",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "VmRestored": {
+      "additionalProperties": false,
+      "description": "1.12: what became of the saved state a start found (`vm.suspend`, a loaded snapshot).",
+      "properties": {
+        "ready_ms": {
+          "description": "With `resumed`: from the start of the runtime to the first answer of Android.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "refused": {
+          "description": "Why the saved state could not be used, for people.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "resumed": {
+          "description": "Android went on where it was; `false`: it booted from the disk instead.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "resumed"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "urn:luzarix:lea:1.9",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "$ref": "#/$defs/Request"
+    },
+    {
+      "$ref": "#/$defs/Response"
+    },
+    {
+      "$ref": "#/$defs/Notification"
+    }
+  ],
+  "description": "Any message on a `lea/1` connection.",
+  "title": "lea/1 1.9 message",
+  "x-lea-events": {
+    "device.added": {
+      "params": {
+        "$ref": "#/$defs/DeviceInfo"
+      },
+      "result": null
+    },
+    "device.boot_progress": {
+      "params": {
+        "$ref": "#/$defs/DeviceBootProgress"
+      },
+      "result": null
+    },
+    "device.event": {
+      "params": {
+        "$ref": "#/$defs/DeviceEvent"
+      },
+      "result": null
+    },
+    "device.graphics": {
+      "params": {
+        "$ref": "#/$defs/DeviceGraphics"
+      },
+      "result": null
+    },
+    "device.health": {
+      "params": {
+        "$ref": "#/$defs/DeviceHealth"
+      },
+      "result": null
+    },
+    "device.removed": {
+      "params": {
+        "$ref": "#/$defs/DeviceRemoved"
+      },
+      "result": null
+    },
+    "device.state": {
+      "params": {
+        "$ref": "#/$defs/StateChange"
+      },
+      "result": null
+    },
+    "device.updated": {
+      "params": {
+        "$ref": "#/$defs/DeviceInfo"
+      },
+      "result": null
+    },
+    "image.added": {
+      "params": {
+        "$ref": "#/$defs/ImageInfo"
+      },
+      "result": null
+    },
+    "image.import_progress": {
+      "params": {
+        "$ref": "#/$defs/ImportProgress"
+      },
+      "result": null
+    },
+    "image.prepare_progress": {
+      "params": {
+        "$ref": "#/$defs/PrepareProgress"
+      },
+      "result": null
+    },
+    "image.removed": {
+      "params": {
+        "$ref": "#/$defs/ImageRemoved"
+      },
+      "result": null
+    },
+    "image.updated": {
+      "params": {
+        "$ref": "#/$defs/ImageInfo"
+      },
+      "result": null
+    },
+    "layer.add_progress": {
+      "params": {
+        "$ref": "#/$defs/AddProgress"
+      },
+      "result": null
+    },
+    "layer.added": {
+      "params": {
+        "$ref": "#/$defs/LayerInfo"
+      },
+      "result": null
+    },
+    "layer.removed": {
+      "params": {
+        "$ref": "#/$defs/LayerRemoved"
+      },
+      "result": null
+    },
+    "proxy.changed": {
+      "params": {
+        "$ref": "#/$defs/Empty"
+      },
+      "result": null
+    },
+    "pull.progress": {
+      "params": {
+        "$ref": "#/$defs/PullProgress"
+      },
+      "result": null
+    },
+    "stream.state": {
+      "params": {
+        "$ref": "#/$defs/StreamInfo"
+      },
+      "result": null
+    }
+  },
+  "x-lea-methods": {
+    "access.add": {
+      "params": {
+        "$ref": "#/$defs/TokenRequest"
+      },
+      "result": {
+        "$ref": "#/$defs/TokenAdded"
+      }
+    },
+    "access.list": {
+      "params": null,
+      "result": {
+        "$ref": "#/$defs/AccessList"
+      }
+    },
+    "access.remove": {
+      "params": {
+        "$ref": "#/$defs/TokenTarget"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      }
+    },
+    "access.set_network": {
+      "params": {
+        "$ref": "#/$defs/NetworkChoice"
+      },
+      "result": {
+        "$ref": "#/$defs/NetworkAccess"
+      }
+    },
+    "catalog.list": {
+      "params": {
+        "$ref": "#/$defs/CatalogParams"
+      },
+      "result": {
+        "$ref": "#/$defs/Catalog"
+      }
+    },
+    "device.call": {
+      "params": {
+        "$ref": "#/$defs/CallParams"
+      },
+      "result": true
+    },
+    "device.endpoint": {
+      "params": {
+        "$ref": "#/$defs/DeviceTarget"
+      },
+      "result": {
+        "$ref": "#/$defs/EndpointInfo"
+      }
+    },
+    "device.subscribe": {
+      "params": {
+        "$ref": "#/$defs/SubscribeParams"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      }
+    },
+    "devices.clone": {
+      "params": {
+        "$ref": "#/$defs/CloneParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DeviceInfo"
+      }
+    },
+    "devices.create": {
+      "params": {
+        "$ref": "#/$defs/CreateParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DeviceInfo"
+      }
+    },
+    "devices.delete": {
+      "params": {
+        "$ref": "#/$defs/DeviceAction"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      }
+    },
+    "devices.diagnose": {
+      "params": {
+        "$ref": "#/$defs/DiagnoseParams"
+      },
+      "result": {
+        "$ref": "#/$defs/Diagnosis"
+      }
+    },
+    "devices.get": {
+      "params": {
+        "$ref": "#/$defs/DeviceTarget"
+      },
+      "result": {
+        "$ref": "#/$defs/DeviceInfo"
+      }
+    },
+    "devices.kill": {
+      "params": {
+        "$ref": "#/$defs/DeviceAction"
+      },
+      "result": {
+        "$ref": "#/$defs/DeviceInfo"
+      }
+    },
+    "devices.list": {
+      "params": null,
+      "result": {
+        "$ref": "#/$defs/DeviceList"
+      }
+    },
+    "devices.start": {
+      "params": {
+        "$ref": "#/$defs/LaunchParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DeviceInfo"
+      }
+    },
+    "devices.stop": {
+      "params": {
+        "$ref": "#/$defs/StopParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DeviceInfo"
+      }
+    },
+    "devices.suspend": {
+      "params": {
+        "$ref": "#/$defs/DeviceAction"
+      },
+      "result": {
+        "$ref": "#/$defs/DeviceInfo"
+      }
+    },
+    "devices.update": {
+      "params": {
+        "$ref": "#/$defs/UpdateParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DeviceInfo"
+      }
+    },
+    "host.check": {
+      "params": {
+        "$ref": "#/$defs/CheckParams"
+      },
+      "result": {
+        "$ref": "#/$defs/HostCheck"
+      }
+    },
+    "images.delete": {
+      "params": {
+        "$ref": "#/$defs/ImageTarget"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      }
+    },
+    "images.import": {
+      "params": {
+        "$ref": "#/$defs/ImportParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ImageInfo"
+      }
+    },
+    "images.info": {
+      "params": {
+        "$ref": "#/$defs/ImageTarget"
+      },
+      "result": {
+        "$ref": "#/$defs/ImageInfo"
+      }
+    },
+    "images.list": {
+      "params": null,
+      "result": {
+        "$ref": "#/$defs/ImageList"
+      }
+    },
+    "images.prepare": {
+      "params": {
+        "$ref": "#/$defs/PrepareParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ImageInfo"
+      }
+    },
+    "images.prepare_cancel": {
+      "params": {
+        "$ref": "#/$defs/ImageTarget"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      }
+    },
+    "images.prepared_delete": {
+      "params": {
+        "$ref": "#/$defs/ImageTarget"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      }
+    },
+    "images.pull": {
+      "params": {
+        "$ref": "#/$defs/PullImageParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ImageInfo"
+      }
+    },
+    "layers.add": {
+      "params": {
+        "$ref": "#/$defs/AddParams"
+      },
+      "result": {
+        "$ref": "#/$defs/LayerInfo"
+      }
+    },
+    "layers.build": {
+      "params": {
+        "$ref": "#/$defs/BuildParams"
+      },
+      "result": {
+        "$ref": "#/$defs/LayerInfo"
+      }
+    },
+    "layers.build_cancel": {
+      "params": {
+        "$ref": "#/$defs/BuildTarget"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      }
+    },
+    "layers.check": {
+      "params": {
+        "$ref": "#/$defs/RecipeParams"
+      },
+      "result": {
+        "$ref": "#/$defs/RecipeReport"
+      }
+    },
+    "layers.delete": {
+      "params": {
+        "$ref": "#/$defs/LayerTarget"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      }
+    },
+    "layers.list": {
+      "params": null,
+      "result": {
+        "$ref": "#/$defs/LayerList"
+      }
+    },
+    "layers.refresh": {
+      "params": {
+        "$ref": "#/$defs/RefreshParams"
+      },
+      "result": {
+        "$ref": "#/$defs/LayerInfo"
+      }
+    },
+    "network.operators": {
+      "params": {
+        "$ref": "#/$defs/OperatorParams"
+      },
+      "result": {
+        "$ref": "#/$defs/OperatorList"
+      }
+    },
+    "profiles.list": {
+      "params": null,
+      "result": {
+        "$ref": "#/$defs/ProfileList"
+      }
+    },
+    "proxies.add": {
+      "params": {
+        "$ref": "#/$defs/AddProxyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ProxyInfo"
+      }
+    },
+    "proxies.check": {
+      "params": {
+        "$ref": "#/$defs/CheckProxyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ProxyCheck"
+      }
+    },
+    "proxies.delete": {
+      "params": {
+        "$ref": "#/$defs/DeleteProxyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      }
+    },
+    "proxies.import": {
+      "params": {
+        "$ref": "#/$defs/ImportProxiesParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ImportedProxies"
+      }
+    },
+    "proxies.list": {
+      "params": null,
+      "result": {
+        "$ref": "#/$defs/ProxyList"
+      }
+    },
+    "proxies.rotate": {
+      "params": {
+        "$ref": "#/$defs/RotateProxyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ProxyCheck"
+      }
+    },
+    "proxies.update": {
+      "params": {
+        "$ref": "#/$defs/UpdateProxyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ProxyInfo"
+      }
+    },
+    "pull.cancel": {
+      "params": {
+        "$ref": "#/$defs/PullTarget"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      }
+    },
+    "runtime.list": {
+      "params": null,
+      "result": {
+        "$ref": "#/$defs/RuntimeList"
+      }
+    },
+    "runtime.pull": {
+      "params": {
+        "$ref": "#/$defs/PullRuntimeParams"
+      },
+      "result": {
+        "$ref": "#/$defs/RuntimeInfo"
+      }
+    },
+    "service.info": {
+      "params": null,
+      "result": {
+        "$ref": "#/$defs/ServiceInfo"
+      }
+    },
+    "service.shutdown": {
+      "params": {
+        "$ref": "#/$defs/ShutdownParams"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      }
+    },
+    "session.hello": {
+      "params": {
+        "$ref": "#/$defs/HelloParams"
+      },
+      "result": {
+        "$ref": "#/$defs/HelloResult"
+      }
+    },
+    "snapshots.delete": {
+      "params": {
+        "$ref": "#/$defs/SnapshotParams"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      }
+    },
+    "snapshots.list": {
+      "params": {
+        "$ref": "#/$defs/DeviceTarget"
+      },
+      "result": {
+        "$ref": "#/$defs/SnapshotList"
+      }
+    },
+    "snapshots.load": {
+      "params": {
+        "$ref": "#/$defs/SnapshotParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DeviceInfo"
+      }
+    },
+    "snapshots.save": {
+      "params": {
+        "$ref": "#/$defs/SnapshotParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SnapshotInfo"
+      }
+    },
+    "stream.list": {
+      "params": null,
+      "result": {
+        "$ref": "#/$defs/StreamList"
+      }
+    },
+    "stream.start": {
+      "params": {
+        "$ref": "#/$defs/StartParams"
+      },
+      "result": {
+        "$ref": "#/$defs/StreamInfo"
+      }
+    },
+    "stream.stop": {
+      "params": {
+        "$ref": "#/$defs/StreamTarget"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      }
+    }
+  },
+  "x-lea-version": "1.9"
+}

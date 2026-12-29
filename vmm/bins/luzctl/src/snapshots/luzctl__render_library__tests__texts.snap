@@ -1,0 +1,61 @@
+---
+source: bins/luzctl/src/render_library.rs
+expression: "out.join(\"\\n\\n---\\n\\n\")"
+---
+ID                     VERSION    ANDROID  ARCH    SOURCE    DEVICES  SIZE     PREPARED
+android-17-x86_64-luz  2026.12.6  17       x86_64  catalog   2        2577 MB  1650 MB
+android-15-x86_64-luz  2026.12.1  15       x86_64  imported  0        2377 MB  -
+
+---
+
+server      luzd/0.1.0
+runtime     luzvm
+hypervisor  not ready
+devices     0 (0 running)
+clients     1
+data        D:/data
+images      D:/data/images
+missing     no runtime pack is installed
+missing     no images folder D:/data/images
+
+---
+
+release 0.1.0 (dev) from https://github.com/Luzarix/Luzarix-Emulator/releases
+KIND     ID                      VERSION    ANDROID  ARCH    DOWNLOAD  SIZE     STATE
+runtime  runtime-windows-x86_64  0.1.0      -        x86_64  20 MB     52 MB    installed
+image    android-17-x86_64-luz   2026.12.6  17       x86_64  1181 MB   2577 MB  -
+
+---
+
+VERSION  SIZE   STATE   PATH
+0.1.1    52 MB  in use  D:/data/runtime-packs/0.1.1
+0.1.0    51 MB  -       D:/data/runtime-packs/0.1.0
+
+---
+
+VERSION  SIZE  STATE  PATH
+in use: 0.2.8 of the settings at D:/data/pack
+
+---
+
+VERSION  SIZE  STATE  PATH
+no runtime pack is installed: `luzctl runtime pull`
+
+---
+
+COUNTRY  NAME     CODE   OPERATOR  NETWORK
+DE       Germany  26201  Telekom   2g 4g 5g
+DE       Germany  26202  Vodafone  2g 4g
+
+---
+
+PROFILE  CPUS  AT MOST  MEMORY   SCREEN    RATE   DATA     POWER
+minimal  2     2        2048 MB  720x1280  30 Hz  6144 MB  eco
+
+---
+
+download  42 %  516 of 1230 MB
+
+---
+
+install  100 %

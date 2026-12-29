@@ -1,0 +1,41 @@
+{
+  "comment": "Pinned inputs of the guest gfxstream Vulkan driver (build_driver.sh). Every file is checked by SHA-256.",
+  "mesa": {
+    "commit": "8be58d950fd37d53c0809b639972d95176daa98a",
+    "date": "2026-12-18",
+    "url": "https://gitlab.freedesktop.org/mesa/mesa/-/archive/8be58d950fd37d53c0809b639972d95176daa98a/mesa-8be58d950fd37d53c0809b639972d95176daa98a.tar.gz",
+    "sha256": "353c9ab7092c26eeedbfeba6db975414dd7ccd41e32e29651db180dee01aa67c",
+    "license": "MIT (gfxstream guest: MIT / Apache-2.0)"
+  },
+  "libdrm": {
+    "version": "2.4.133",
+    "url": "https://dri.freedesktop.org/libdrm/libdrm-2.4.133.tar.xz",
+    "sha256": "fc68f9d0ba2ea63c9432a299e14fea09fad7a8a66e8039fcd7802ca59f77b4f5",
+    "license": "MIT"
+  },
+  "ndk": {
+    "version": "r30 (30.0.16248370)",
+    "url": "https://dl.google.com/android/repository/android-ndk-r30-linux.zip",
+    "sha256": "753611f410d002cfcd3f3dc2ef49aad532089d3180b436c060a90bf0fcb64df2",
+    "api_level": 37
+  },
+  "minigbm_handle": {
+    "file": "cros_gralloc/cros_gralloc_handle.h",
+    "url": "https://android.googlesource.com/platform/external/minigbm/+/refs/heads/main/cros_gralloc/cros_gralloc_handle.h?format=TEXT",
+    "sha256": "56853aa4a27cef2c49cc10bcdb66c5daf57ffa9d57d34bfc3792cceff2e1bdc9",
+    "license": "BSD-3-Clause"
+  },
+  "gralloc_cb": {
+    "file": "guest/gralloc_cb/include/gralloc_cb_bp.h of the gfxstream checkout (host/gfxstream pin)",
+    "sha256": "0cdfd9c79b1779e88de7cd03ebf538e300d1032e45e6cdbddaddf93784c8575b",
+    "license": "Apache-2.0"
+  },
+  "notices": {
+    "minigbm-LICENSE": {
+      "url": "https://android.googlesource.com/platform/external/minigbm/+/refs/heads/main/LICENSE?format=TEXT",
+      "sha256": "8610954adbca6c6b85d8b1ae5613b44b0014e437d32fcad6683bb27541411686",
+      "comment": "kept in notices/ (the header's licence file); the other licence texts come from the inputs"
+    }
+  },
+  "python_tools": ["meson==1.9.1", "ninja", "mako", "pyyaml", "packaging"]
+}

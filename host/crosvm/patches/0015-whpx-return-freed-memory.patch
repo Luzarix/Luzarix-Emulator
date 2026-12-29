@@ -1,0 +1,709 @@
+From c76327184fc99481924931a672dfa93d809fb418 Mon Sep 17 00:00:00 2001
+From: The Luzarix Authors <noreply@luzarix.invalid>
+Date: Wed, 23 Dec 2026 16:23:03 +0200
+Subject: [PATCH] Luzarix 0015: memory the guest frees goes back to Windows
+
+WHPX maps the memory of the guest in blocks of 2 MiB: absent at the start, mapped and populated on the
+first touch, taken away again when the guest reports the pages as free (virtio-balloon free page
+reporting). The backing section cannot be discarded (DiscardVirtualMemory and OfferVirtualMemory refuse
+a section), so a block that is given back is unmapped from the guest, reset (MEM_RESET) and taken out of
+the working set (VirtualUnlock): Windows reuses its pages without writing them to the paging file.
+Before this patch crosvm ended with an access violation at the first report. LUZ_GUEST_BLOCKS=0 maps
+all memory at the start, as before.
+
+The balloon device is the last one on the PCI bus: the addresses of the other devices stay the same with
+and without it. The disk and network processes empty their working set when it is above 128 MiB.
+---
+ hypervisor/src/whpx.rs              |   6 +
+ hypervisor/src/whpx/guest_blocks.rs | 336 ++++++++++++++++++++++++++++
+ hypervisor/src/whpx/vcpu.rs         |  46 +++-
+ hypervisor/src/whpx/vm.rs           |  46 ++--
+ src/main.rs                         |  14 ++
+ src/sys/windows.rs                  |   6 +-
+ src/sys/windows/main.rs             |   1 +
+ src/sys/windows/working_set.rs      |  69 ++++++
+ 8 files changed, 502 insertions(+), 22 deletions(-)
+ create mode 100644 hypervisor/src/whpx/guest_blocks.rs
+ create mode 100644 src/sys/windows/working_set.rs
+
+diff --git a/hypervisor/src/whpx.rs b/hypervisor/src/whpx.rs
+index ad9fb33..1723855 100644
+--- a/hypervisor/src/whpx.rs
++++ b/hypervisor/src/whpx.rs
+@@ -9,6 +9,7 @@
+ use core::ffi::c_void;
+ use std::arch::x86_64::__cpuid_count;
+ use std::sync::LazyLock;
++use std::sync::OnceLock;
+ 
+ use base::error;
+ use base::warn;
+@@ -33,6 +34,8 @@ macro_rules! check_whpx {
+     }};
+ }
+ 
++mod guest_blocks;
++use guest_blocks::GuestBlocks;
+ mod types;
+ mod vcpu;
+ pub use vcpu::*;
+@@ -44,6 +47,8 @@ pub use whpx_sys::*;
+ // used by both the vm and vcpu
+ struct SafePartition {
+     partition: WHV_PARTITION_HANDLE,
++    /// Guest memory in blocks (Luzarix); not set when all memory is mapped at the start.
++    blocks: OnceLock<GuestBlocks>,
+ }
+ 
+ // we can send the partition over safely even though it is void*, it can be sent
+@@ -60,6 +65,7 @@ impl SafePartition {
+ 
+         Ok(SafePartition {
+             partition: partition_handle,
++            blocks: OnceLock::new(),
+         })
+     }
+ }
+diff --git a/hypervisor/src/whpx/guest_blocks.rs b/hypervisor/src/whpx/guest_blocks.rs
+new file mode 100644
+index 0000000..627f1ee
+--- /dev/null
++++ b/hypervisor/src/whpx/guest_blocks.rs
+@@ -0,0 +1,336 @@
++// Copyright 2026 The Luzarix Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++//! Guest memory in blocks of 2 MiB (Luzarix).
++//!
++//! The guest gets a block when it first touches it, and the block goes back to Windows when the
++//! guest says that it is free (page reporting, balloon). One mechanism serves both directions:
++//!
++//! - *Give*: a touch of an absent block leaves the guest once. The block is mapped and all of its
++//!   pages are populated in one call. Letting the hypervisor back each page on its own fault costs
++//!   the guest 6 to 8 times as much for the same memory.
++//! - *Take*: the block is unmapped, `MEM_RESET` says that its content is of no interest, and
++//!   `VirtualUnlock` drops the pages from the working set. They land on the standby list and are
++//!   reused without a write to the paging file. `OfferVirtualMemory` and `DiscardVirtualMemory`
++//!   refuse memory of a section (error 87), and guest memory is one: device processes share it.
++//!
++//! The content of a block that was taken is undefined, as page reporting allows. What the guest or
++//! a device writes afterwards is kept: a write makes the page dirty again.
++//!
++//! `LUZ_GUEST_BLOCKS=0` maps all guest memory at the start, as crosvm does.
++
++use core::ffi::c_void;
++use std::collections::BTreeSet;
++use std::sync::LazyLock;
++
++use base::error;
++use base::info;
++use base::Error;
++use base::Result;
++use libc::EFAULT;
++use sync::Mutex;
++use vm_memory::GuestAddress;
++use vm_memory::GuestMemory;
++use vm_memory::MemoryRegionPurpose;
++use winapi::shared::winerror::S_OK;
++use winapi::um::libloaderapi::GetModuleHandleA;
++use winapi::um::libloaderapi::GetProcAddress;
++use winapi::um::memoryapi::VirtualAlloc;
++use winapi::um::memoryapi::VirtualUnlock;
++use winapi::um::winnt::MEM_RESET;
++use winapi::um::winnt::PAGE_READWRITE;
++
++use super::vm::set_user_memory_region;
++use super::whpx_sys::*;
++use super::SafePartition;
++
++/// The unit guest memory moves in: what Linux reports as free at least (pageblock_order).
++const BLOCK: u64 = 2 << 20;
++
++/// WHV_MEMORY_RANGE_ENTRY
++#[repr(C)]
++struct MemoryRange {
++    guest_address: u64,
++    size: u64,
++}
++
++/// WHV_ADVISE_GPA_RANGE_POPULATE
++#[repr(C)]
++struct Populate {
++    flags: u32,
++    access: WHV_MEMORY_ACCESS_TYPE,
++}
++
++/// WHvAdviseGpaRangeCodePopulate
++const ADVICE_POPULATE: i32 = 0;
++
++type AdviseGpaRange = unsafe extern "system" fn(
++    WHV_PARTITION_HANDLE,
++    *const MemoryRange,
++    u32,
++    i32,
++    *const c_void,
++    u32,
++) -> HRESULT;
++
++/// `WHvAdviseGpaRange`, looked up by name: Windows before version 2004 has no such function.
++static ADVISE_GPA_RANGE: LazyLock<Option<AdviseGpaRange>> = LazyLock::new(|| {
++    // SAFETY: both names are valid C strings, and the module stays loaded because this program
++    // links to it.
++    let function = unsafe {
++        let module = GetModuleHandleA(c"WinHvPlatform.dll".as_ptr());
++        if module.is_null() {
++            return None;
++        }
++        GetProcAddress(module, c"WHvAdviseGpaRange".as_ptr())
++    };
++    if function.is_null() {
++        info!("this Windows cannot populate guest memory in blocks");
++        return None;
++    }
++    // SAFETY: the function of this name has this signature (WinHvPlatform.h).
++    Some(unsafe { std::mem::transmute::<*mut _, AdviseGpaRange>(function) })
++});
++
++pub(super) struct GuestBlocks {
++    mem: GuestMemory,
++    /// Blocks that are not mapped into the guest, by number (guest address / BLOCK).
++    absent: Mutex<BTreeSet<u64>>,
++}
++
++impl GuestBlocks {
++    /// `None` when `LUZ_GUEST_BLOCKS=0` turns the blocks off.
++    pub(super) fn new(mem: GuestMemory) -> Option<GuestBlocks> {
++        if std::env::var("LUZ_GUEST_BLOCKS").is_ok_and(|v| v == "0") {
++            info!("guest memory in blocks turned off by LUZ_GUEST_BLOCKS=0");
++            return None;
++        }
++        Some(GuestBlocks {
++            mem,
++            absent: Default::default(),
++        })
++    }
++
++    /// Maps what the guest has from the start, once per partition: the first block (the boot page
++    /// tables are there, and the processor reads them on its own), memory that is not general
++    /// purpose, and the ends of regions that fill no whole block. The rest is absent.
++    pub(super) fn map_start(&self, partition: &SafePartition) -> Result<()> {
++        let mut absent = self.absent.lock();
++        for region in self.mem.regions() {
++            let start = region.guest_addr.offset();
++            let end = start + region.size as u64;
++            let first = start.div_ceil(BLOCK).max(1);
++            let last = end / BLOCK;
++            if region.options.purpose != MemoryRegionPurpose::GuestMemoryRegion || first >= last {
++                self.map(partition, start, end - start)?;
++                continue;
++            }
++            if start < first * BLOCK {
++                self.map(partition, start, first * BLOCK - start)?;
++            }
++            if last * BLOCK < end {
++                self.map(partition, last * BLOCK, end - last * BLOCK)?;
++            }
++            absent.extend(first..last);
++        }
++        info!("guest memory: {} blocks of 2 MiB on demand", absent.len());
++        Ok(())
++    }
++
++    /// The guest touched `address`, which is not mapped. True when it is guest memory: the block is
++    /// there now, and the instruction runs again. False for the address of a device.
++    pub(super) fn give(&self, partition: &SafePartition, address: u64) -> Result<bool> {
++        if !self.mem.address_in_range(GuestAddress(address)) {
++            return Ok(false);
++        }
++        let block = address / BLOCK;
++        {
++            let mut absent = self.absent.lock();
++            if !absent.contains(&block) {
++                // Another processor touched it at the same time and has got it already.
++                return Ok(true);
++            }
++            self.map(partition, block * BLOCK, BLOCK)?;
++            absent.remove(&block);
++        }
++        populate(partition, block * BLOCK, BLOCK);
++        Ok(true)
++    }
++
++    /// Returns free memory to Windows. Whole blocks leave the guest until it touches them; of a
++    /// part of a block only the pages are dropped, and the hypervisor backs them again one by one.
++    pub(super) fn take(&self, partition: &SafePartition, address: u64, size: u64) -> Result<()> {
++        let host = self.host(address, size)?;
++        for block in address.div_ceil(BLOCK)..(address + size) / BLOCK {
++            let mut absent = self.absent.lock();
++            if absent.contains(&block) {
++                continue;
++            }
++            // SAFETY: WHPX checks the range, and the guest gets the block back when it touches it.
++            check_whpx!(unsafe { WHvUnmapGpaRange(partition.partition, block * BLOCK, BLOCK) })?;
++            absent.insert(block);
++        }
++        // SAFETY: the range is guest memory, which nothing in this process holds by reference, and
++        // the guest has given its content up.
++        unsafe {
++            if VirtualAlloc(host.cast(), size as usize, MEM_RESET, PAGE_READWRITE).is_null() {
++                let e = Error::last();
++                error!("free guest memory was not returned: {e}");
++                return Err(e);
++            }
++            // Fails with ERROR_NOT_LOCKED, which is the way it drops pages that are not locked.
++            VirtualUnlock(host.cast(), size as usize);
++        }
++        Ok(())
++    }
++
++    fn map(&self, partition: &SafePartition, address: u64, size: u64) -> Result<()> {
++        let host = self.host(address, size)?;
++        // SAFETY: regions of guest memory do not overlap, and the range is within one.
++        unsafe { set_user_memory_region(partition, false, false, address, size, host) }
++    }
++
++    fn host(&self, address: u64, size: u64) -> Result<*mut u8> {
++        self.mem
++            .get_host_address_range(GuestAddress(address), size as usize)
++            .map(|p| p as *mut u8)
++            .map_err(|_| Error::new(EFAULT))
++    }
++}
++
++/// Backs a mapped range with pages at once. When it fails, each page comes with its own fault.
++fn populate(partition: &SafePartition, address: u64, size: u64) {
++    let Some(advise) = *ADVISE_GPA_RANGE else {
++        return;
++    };
++    let range = MemoryRange {
++        guest_address: address,
++        size,
++    };
++    let advice = Populate {
++        flags: 0,
++        access: WHV_MEMORY_ACCESS_TYPE_WHvMemoryAccessWrite,
++    };
++    // SAFETY: the structures live through the call, and the size is that of the second one.
++    let result = check_whpx!(unsafe {
++        advise(
++            partition.partition,
++            &range,
++            1,
++            ADVICE_POPULATE,
++            &advice as *const Populate as *const c_void,
++            std::mem::size_of::<Populate>() as u32,
++        )
++    });
++    if let Err(e) = result {
++        error!("block {address:#x} of guest memory was not populated: {e}");
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::super::Whpx;
++    use super::super::WhpxFeature;
++    use super::super::WhpxVm;
++    use super::*;
++    use crate::CpuId;
++    use crate::VcpuExit;
++    use crate::VmX86_64;
++
++    const MIB: u64 = 1 << 20;
++
++    /// 64 MiB from address 0, and 5 MiB elsewhere: it ends in the middle of a block.
++    fn vm() -> Option<WhpxVm> {
++        if !Whpx::is_enabled() {
++            return None;
++        }
++        let whpx = Whpx::new().expect("whpx");
++        let apic = Whpx::check_whpx_feature(WhpxFeature::LocalApicEmulation).expect("features");
++        let regions = [
++            (GuestAddress(0), 64 * MIB),
++            (GuestAddress(256 * MIB), 5 * MIB),
++        ];
++        let mem = GuestMemory::new(&regions).expect("guest memory");
++        Some(WhpxVm::new(&whpx, 1, mem, CpuId::new(0), apic).expect("vm"))
++    }
++
++    fn blocks(vm: &WhpxVm) -> (&SafePartition, &GuestBlocks) {
++        let partition = vm.partition();
++        (partition, partition.blocks.get().expect("blocks"))
++    }
++
++    #[test]
++    fn whole_blocks_are_absent_at_the_start() {
++        let Some(vm) = vm() else { return };
++        let (_, blocks) = blocks(&vm);
++        let absent: Vec<u64> = blocks.absent.lock().iter().copied().collect();
++        let expected: Vec<u64> = (1..32).chain(128..130).collect();
++        assert_eq!(absent, expected);
++    }
++
++    #[test]
++    fn a_touch_gives_the_block_and_a_device_address_does_not() {
++        let Some(vm) = vm() else { return };
++        let (partition, blocks) = blocks(&vm);
++        assert!(blocks.give(partition, 5 * BLOCK + 0x123).expect("give"));
++        assert!(!blocks.absent.lock().contains(&5));
++        assert!(blocks.give(partition, 5 * BLOCK).expect("again"));
++        assert!(!blocks.give(partition, 0xfee0_0000).expect("device"));
++    }
++
++    #[test]
++    fn taken_blocks_leave_the_guest_and_parts_stay() {
++        let Some(vm) = vm() else { return };
++        let (partition, blocks) = blocks(&vm);
++        for block in 4..8 {
++            assert!(blocks.give(partition, block * BLOCK).expect("give"));
++        }
++        // From the middle of block 4 to the middle of block 7.
++        blocks
++            .take(partition, 4 * BLOCK + MIB, 3 * BLOCK)
++            .expect("take");
++        let absent = blocks.absent.lock().clone();
++        assert!(!absent.contains(&4) && absent.contains(&5) && absent.contains(&6));
++        assert!(!absent.contains(&7));
++        blocks.take(partition, 5 * BLOCK, BLOCK).expect("twice");
++        assert!(blocks.take(partition, 63 * MIB, 8 * MIB).is_err());
++    }
++
++    #[test]
++    fn the_guest_and_devices_write_to_returned_blocks() {
++        let Some(vm) = vm() else { return };
++        let (partition, blocks) = blocks(&vm);
++        let vcpu = vm.create_vcpu(0).expect("vcpu");
++        // inc byte ptr [0x40]; out 0x10, al (the hypervisor keeps a halt to itself)
++        let code = [0xfe, 0x06, 0x40, 0x00, 0xe6, 0x10];
++        blocks
++            .mem
++            .write_all_at_addr(&code, GuestAddress(0x1000))
++            .expect("code");
++        let at = GuestAddress(9 * BLOCK + 0x40);
++        let run = || {
++            let mut sregs = vcpu.get_sregs().expect("sregs");
++            sregs.cs.base = 0;
++            sregs.cs.selector = 0;
++            sregs.ds.base = 9 * BLOCK;
++            vcpu.set_sregs(&sregs).expect("sregs");
++            let mut regs = vcpu.get_regs().expect("regs");
++            regs.rip = 0x1000;
++            regs.rflags = 2;
++            vcpu.set_regs(&regs).expect("regs");
++            assert!(matches!(vcpu.run().expect("run"), VcpuExit::Io));
++            blocks.mem.read_obj_from_addr::<u8>(at).expect("read")
++        };
++
++        assert!(blocks.absent.lock().contains(&9));
++        assert_eq!(run(), 1);
++        assert_eq!(run(), 2);
++        assert!(!blocks.absent.lock().contains(&9));
++
++        // A device writes into the returned block before the guest touches it.
++        blocks.take(partition, 9 * BLOCK, BLOCK).expect("take");
++        blocks.mem.write_obj_at_addr(40u8, at).expect("write");
++        assert_eq!(run(), 41);
++    }
++}
+diff --git a/hypervisor/src/whpx/vcpu.rs b/hypervisor/src/whpx/vcpu.rs
+index 5a5a6b7..7ee2c76 100644
+--- a/hypervisor/src/whpx/vcpu.rs
++++ b/hypervisor/src/whpx/vcpu.rs
+@@ -318,6 +318,31 @@ pub struct WhpxVcpu {
+ }
+ 
+ impl WhpxVcpu {
++    /// Guest memory in blocks (Luzarix): the last exit was the touch of a block that was not there.
++    /// It is now, and the processor continues with the same instruction.
++    fn touched_absent_block(&self) -> Result<bool> {
++        let Some(blocks) = self.vm_partition.blocks.get() else {
++            return Ok(false);
++        };
++        if self.last_exit_context.ExitReason
++            != WHV_RUN_VP_EXIT_REASON_WHvRunVpExitReasonMemoryAccess
++        {
++            return Ok(false);
++        }
++        // SAFETY: this member of the union belongs to the exit reason checked above.
++        let (unmapped, address) = unsafe {
++            let access = &self.last_exit_context.__bindgen_anon_1.MemoryAccess;
++            (
++                access.AccessInfo.__bindgen_anon_1.GpaUnmapped(),
++                access.Gpa,
++            )
++        };
++        if unmapped == 0 {
++            return Ok(false);
++        }
++        blocks.give(&self.vm_partition, address)
++    }
++
+     /// The SafePartition passed in is weak, so that there is no circular references.
+     /// However, the SafePartition should be valid as long as this VCPU is alive. The index
+     /// is the index for this vcpu.
+@@ -589,14 +614,19 @@ impl Vcpu for WhpxVcpu {
+         // safe because we own this whpx virtual processor index, and assume the vm partition is
+         // still valid
+         let exit_context_ptr = Arc::as_ptr(&self.last_exit_context);
+-        check_whpx!(unsafe {
+-            WHvRunVirtualProcessor(
+-                self.vm_partition.partition,
+-                self.index,
+-                exit_context_ptr as *mut WHV_RUN_VP_EXIT_CONTEXT as *mut c_void,
+-                size_of::<WHV_RUN_VP_EXIT_CONTEXT>() as u32,
+-            )
+-        })?;
++        loop {
++            check_whpx!(unsafe {
++                WHvRunVirtualProcessor(
++                    self.vm_partition.partition,
++                    self.index,
++                    exit_context_ptr as *mut WHV_RUN_VP_EXIT_CONTEXT as *mut c_void,
++                    size_of::<WHV_RUN_VP_EXIT_CONTEXT>() as u32,
++                )
++            })?;
++            if !self.touched_absent_block()? {
++                break;
++            }
++        }
+ 
+         match self.last_exit_context.ExitReason {
+             WHV_RUN_VP_EXIT_REASON_WHvRunVpExitReasonMemoryAccess => Ok(VcpuExit::Mmio),
+diff --git a/hypervisor/src/whpx/vm.rs b/hypervisor/src/whpx/vm.rs
+index 69d6cc9..c0531d5 100644
+--- a/hypervisor/src/whpx/vm.rs
++++ b/hypervisor/src/whpx/vm.rs
+@@ -46,6 +46,7 @@ use winapi::um::memoryapi::ReclaimVirtualMemory;
+ use winapi::um::memoryapi::VmOfferPriorityBelowNormal;
+ use winapi::um::winnt::RtlZeroMemory;
+ 
++use super::guest_blocks::GuestBlocks;
+ use super::types::*;
+ use super::*;
+ use crate::host_phys_addr_bits;
+@@ -319,19 +320,26 @@ impl WhpxVm {
+         check_whpx!(unsafe { WHvSetupPartition(partition.partition) })
+             .map_err(WhpxError::SetupPartition)?;
+ 
+-        for region in guest_mem.regions() {
+-            unsafe {
+-                // Safe because the guest regions are guaranteed not to overlap.
+-                set_user_memory_region(
+-                    &partition,
+-                    false, // read_only
+-                    false, // track dirty pages
+-                    region.guest_addr.offset(),
+-                    region.size as u64,
+-                    region.host_addr as *mut u8,
+-                )
++        if let Some(blocks) = GuestBlocks::new(guest_mem.clone()) {
++            blocks
++                .map_start(&partition)
++                .map_err(WhpxError::MapGpaRange)?;
++            let _ = partition.blocks.set(blocks);
++        } else {
++            for region in guest_mem.regions() {
++                unsafe {
++                    // Safe because the guest regions are guaranteed not to overlap.
++                    set_user_memory_region(
++                        &partition,
++                        false, // read_only
++                        false, // track dirty pages
++                        region.guest_addr.offset(),
++                        region.size as u64,
++                        region.host_addr as *mut u8,
++                    )
++                }
++                .map_err(WhpxError::MapGpaRange)?;
+             }
+-            .map_err(WhpxError::MapGpaRange)?;
+         }
+ 
+         Ok(WhpxVm {
+@@ -344,6 +352,11 @@ impl WhpxVm {
+         })
+     }
+ 
++    #[cfg(test)]
++    pub(super) fn partition(&self) -> &SafePartition {
++        &self.vm_partition
++    }
++
+     /// Get the current state of the specified VCPU's local APIC
+     pub fn get_vcpu_lapic_state(&self, vcpu_id: usize) -> Result<LapicState> {
+         let buffer = WhpxLapicState { regs: [0u32; 1024] };
+@@ -442,6 +455,9 @@ impl WhpxVm {
+     /// This will make crosvm unable to access the memory, and allow Windows to reclaim it for other
+     /// uses when memory is in demand.
+     fn handle_inflate(&self, guest_address: GuestAddress, size: u64) -> Result<()> {
++        if let Some(blocks) = self.vm_partition.blocks.get() {
++            return blocks.take(&self.vm_partition, guest_address.offset(), size);
++        }
+         info!(
+             "Balloon: Requested WHPX unmap of addr: {:?}, size: {:?}",
+             guest_address, size
+@@ -482,6 +498,10 @@ impl WhpxVm {
+     /// partition. Remapped memory has no guarantee of content, and the guest should not expect
+     /// it to.
+     fn handle_deflate(&self, guest_address: GuestAddress, size: u64) -> Result<()> {
++        if self.vm_partition.blocks.get().is_some() {
++            // The guest gets the memory back when it touches it.
++            return Ok(());
++        }
+         info!(
+             "Balloon: Requested WHPX unmap of addr: {:?}, size: {:?}",
+             guest_address, size
+@@ -538,7 +558,7 @@ impl WhpxVm {
+ // from guest physical to host user pages.
+ //
+ // Safe when the guest regions are guaranteed not to overlap.
+-unsafe fn set_user_memory_region(
++pub(super) unsafe fn set_user_memory_region(
+     partition: &SafePartition,
+     read_only: bool,
+     track_dirty_pages: bool,
+diff --git a/src/main.rs b/src/main.rs
+index 1b2d57b..b57027a 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -539,6 +539,20 @@ fn start_device(opts: cmdline::DeviceCommand) -> std::result::Result<(), ()> {
+             .map_err(|e| error!("Failed to set the default async executor: {:#}", e))?;
+     }
+ 
++    #[cfg(windows)]
++    if let cmdline::DeviceSubcommand::CrossPlatform(command) = &opts.command {
++        let copies_only = match command {
++            CrossPlatformDevicesCommands::Block(_) => true,
++            #[cfg(feature = "net")]
++            CrossPlatformDevicesCommands::Net(_) => true,
++            #[cfg(any(feature = "gpu", feature = "audio"))]
++            _ => false,
++        };
++        if copies_only {
++            sys::windows::working_set::let_go_of_guest_memory();
++        }
++    }
++
+     let result = match opts.command {
+         cmdline::DeviceSubcommand::CrossPlatform(command) => match command {
+             CrossPlatformDevicesCommands::Block(cfg) => run_block_device(cfg),
+diff --git a/src/sys/windows.rs b/src/sys/windows.rs
+index 93e76b6..d5326fe 100644
+--- a/src/sys/windows.rs
++++ b/src/sys/windows.rs
+@@ -11,6 +11,7 @@ mod panic_hook;
+ mod generic;
+ use generic as product;
+ pub(crate) mod run_vcpu;
++pub(crate) mod working_set;
+ 
+ #[cfg(feature = "whpx")]
+ use std::arch::x86_64::__cpuid;
+@@ -591,12 +592,15 @@ fn create_virtio_devices(
+         "pvclock",
+         "rng",
+         "net",
+-        "balloon",
+         "vsock",
+         "multi_touch",
+         "mouse",
+         "window_keyboard",
+         "gpu",
++        "keyboard",
++        // Last (Luzarix): a guest whose memory is returned to the host keeps the PCI addresses of all
++        // other devices; the guest's policy names some of them.
++        "balloon",
+     ];
+     devs.sort_by_key(|(name, _)| device_order.iter().position(|s| s == name).unwrap_or(9999));
+ 
+diff --git a/src/sys/windows/main.rs b/src/sys/windows/main.rs
+index cfc0399..e8e4b69 100644
+--- a/src/sys/windows/main.rs
++++ b/src/sys/windows/main.rs
+@@ -34,6 +34,7 @@ use crate::Config;
+ 
+ #[cfg(feature = "slirp")]
+ pub(crate) fn run_slirp(args: RunSlirpCommand) -> Result<()> {
++    crate::sys::windows::working_set::let_go_of_guest_memory();
+     let raw_transport_tube = args.bootstrap as RawDescriptor;
+ 
+     let tube_transporter =
+diff --git a/src/sys/windows/working_set.rs b/src/sys/windows/working_set.rs
+new file mode 100644
+index 0000000..34e22a6
+--- /dev/null
++++ b/src/sys/windows/working_set.rs
+@@ -0,0 +1,69 @@
++// Copyright 2026 The Luzarix Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++//! Disk and network processes let go of guest memory (Luzarix).
++//!
++//! Guest memory is a section that these processes map too. Each page they copy data to or from
++//! stays in their working set, and Windows cannot reuse a page that the guest returned (see
++//! `hypervisor/src/whpx/guest_blocks.rs`) while a working set holds it. So a process whose working
++//! set has grown empties it. The pages the guest still has stay in memory, because the main process
++//! holds them; the next use here costs a soft fault.
++
++use std::thread;
++use std::time::Duration;
++
++use base::warn;
++use winapi::um::memoryapi::SetProcessWorkingSetSizeEx;
++use winapi::um::processthreadsapi::GetCurrentProcess;
++use winapi::um::psapi::GetProcessMemoryInfo;
++use winapi::um::psapi::PROCESS_MEMORY_COUNTERS;
++
++const INTERVAL: Duration = Duration::from_secs(10);
++/// Well above what such a process needs for itself (about 15 MiB).
++const LARGEST: usize = 128 << 20;
++
++/// Starts a thread that watches the working set of this process.
++pub(crate) fn let_go_of_guest_memory() {
++    if std::env::var("LUZ_GUEST_BLOCKS").is_ok_and(|v| v == "0") {
++        return;
++    }
++    let watch = || loop {
++        thread::sleep(INTERVAL);
++        if working_set() > LARGEST {
++            empty();
++        }
++    };
++    let thread = thread::Builder::new().name("working_set".into());
++    if let Err(e) = thread.spawn(watch) {
++        warn!("the working set of this process is not watched: {e}");
++    }
++}
++
++fn working_set() -> usize {
++    let mut counters = PROCESS_MEMORY_COUNTERS::default();
++    let size = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
++    // SAFETY: the structure is a local of the size passed; the handle is this process's own.
++    unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, size) };
++    counters.WorkingSetSize
++}
++
++fn empty() {
++    // SAFETY: both sizes at their maximum mean "empty the working set"; nothing is written.
++    unsafe { SetProcessWorkingSetSizeEx(GetCurrentProcess(), usize::MAX, usize::MAX, 0) };
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_large_working_set_becomes_small_and_the_data_stays() {
++        let data = vec![7u8; 64 << 20];
++        let before = working_set();
++        assert!(before >= data.len());
++        empty();
++        assert!(working_set() < before / 2);
++        assert!(data.iter().all(|byte| *byte == 7));
++    }
++}
+-- 
+2.54.0.windows.1
+

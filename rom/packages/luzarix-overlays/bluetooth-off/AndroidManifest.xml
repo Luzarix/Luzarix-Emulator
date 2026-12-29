@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright 2026 The Luzarix Authors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Bluetooth is off on a new device: the board has no controller yet, and Android would wait for it. The adapter itself
+     has to be there: pages of Android's Settings (Accessibility, Connected devices) end without one. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.luzarix.overlay.bluetoothoff">
+    <application android:hasCode="false" />
+    <overlay
+        android:targetPackage="com.android.providers.settings"
+        android:isStatic="true"
+        android:priority="10" />
+</manifest>

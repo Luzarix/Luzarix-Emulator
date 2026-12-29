@@ -1,0 +1,67 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "luzarix-emulator-manager"
+version = "0.1.0"
+description = "Luzarix Emulator Manager: create, start and control Luzarix Emulator devices."
+edition = "2024"
+license = "Apache-2.0"
+rust-version = "1.100"
+publish = false
+
+[lib]
+name = "luzarix_emulator_manager"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.5", features = [] }
+
+[dependencies]
+tauri = { version = "2.13", features = [] }
+# Native file dialog: the user picks a Google services package (ADR 0012).
+tauri-plugin-dialog = "2"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+uuid = { version = "1.29", features = ["v4"] }
+png = "0.18"
+# The frame ring lfr/1 of the emulator (docs/frames.md): the screen is read from shared memory.
+luz-frames = { path = "../../../vmm/crates/media/luz-frames" }
+# Its clock: frame timestamps are on the host monotonic clock of `luz-platform`.
+luz-platform = { path = "../../../vmm/crates/platform/luz-platform" }
+# The service API lea/1 of the emulator (docs/api.md): the manager is a client of luzd (ADR 0010).
+luz-api = { path = "../../../vmm/crates/api/luz-api" }
+luz-api-client = { path = "../../../vmm/crates/api/luz-api-client" }
+luz-config = { path = "../../../vmm/crates/board/luz-config" }
+
+[target.'cfg(windows)'.dependencies]
+# The `implement` macro of the screen's drop target names this crate.
+windows-core = "0.62"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Direct3D_Fxc",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_System_DataExchange",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Com",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

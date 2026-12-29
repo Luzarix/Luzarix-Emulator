@@ -1,0 +1,524 @@
+From 28414a05a55c987ca7d3b15a75ac4eb290879d55 Mon Sep 17 00:00:00 2001
+From: The Luzarix Authors <noreply@luzarix.invalid>
+Date: Wed, 2 Dec 2026 13:01:01 +0200
+Subject: [PATCH] Luzarix 0009: frame ring display (lfr/1): scanout frames into
+ shared memory; portrait display size
+
+---
+ devices/src/virtio/gpu/mod.rs                 |   5 +
+ .../vhost_user_backend/gpu/sys/windows.rs     |  10 +-
+ gpu_display/src/gpu_display_ring.rs           | 391 ++++++++++++++++++
+ gpu_display/src/lib.rs                        |  19 +
+ vm_control/src/sys/windows/gpu.rs             |  10 +-
+ 5 files changed, 433 insertions(+), 2 deletions(-)
+ create mode 100644 gpu_display/src/gpu_display_ring.rs
+
+diff --git a/devices/src/virtio/gpu/mod.rs b/devices/src/virtio/gpu/mod.rs
+index 902280e..8baca7c 100644
+--- a/devices/src/virtio/gpu/mod.rs
++++ b/devices/src/virtio/gpu/mod.rs
+@@ -1408,6 +1408,9 @@ pub enum DisplayBackend {
+     #[cfg(windows)]
+     /// Open a window using WinAPI.
+     WinApi,
++    #[cfg(windows)]
++    /// Publish scanout frames into the Luzarix frame rings `<name>-<scanout>` (shared memory).
++    Ring(String),
+     #[cfg(feature = "android_display")]
+     /// The display buffer is backed by an Android surface. The surface is set via an AIDL service
+     /// that the backend hosts. Currently, the AIDL service is registered to the service manager
+@@ -1441,6 +1444,8 @@ impl DisplayBackend {
+                     Err(GpuDisplayError::Allocate)
+                 }
+             },
++            #[cfg(windows)]
++            DisplayBackend::Ring(name) => GpuDisplay::open_ring(name),
+             #[cfg(feature = "android_display")]
+             DisplayBackend::Android(service_name) => GpuDisplay::open_android(service_name),
+         }
+diff --git a/devices/src/virtio/vhost_user_backend/gpu/sys/windows.rs b/devices/src/virtio/vhost_user_backend/gpu/sys/windows.rs
+index 8cb507d..871a093 100644
+--- a/devices/src/virtio/vhost_user_backend/gpu/sys/windows.rs
++++ b/devices/src/virtio/vhost_user_backend/gpu/sys/windows.rs
+@@ -290,7 +290,15 @@ pub fn run_gpu_device_worker(
+             .push(GpuDisplayParameters::default());
+     }
+ 
+-    let display_backends = vec![virtio::DisplayBackend::WinApi];
++    // Luzarix: `LUZ_FRAME_RING` names the frame rings the scanouts are published to (lfr/1);
++    // the WinAPI window stays the fallback.
++    let display_backends = match std::env::var("LUZ_FRAME_RING") {
++        Ok(name) if !name.is_empty() => vec![
++            virtio::DisplayBackend::Ring(name),
++            virtio::DisplayBackend::WinApi,
++        ],
++        _ => vec![virtio::DisplayBackend::WinApi],
++    };
+ 
+     let mut gpu_params = config.params.clone();
+ 
+diff --git a/gpu_display/src/gpu_display_ring.rs b/gpu_display/src/gpu_display_ring.rs
+new file mode 100644
+index 0000000..7b830ed
+--- /dev/null
++++ b/gpu_display/src/gpu_display_ring.rs
+@@ -0,0 +1,391 @@
++// Copyright 2026 The Luzarix Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++//! Luzarix frame ring display (Windows).
++//!
++//! Every flushed scanout frame is written straight into a slot of a named shared-memory ring
++//! (`lfr/1`, `docs/frames.md` of the Luzarix Emulator); local consumers (the emulator manager's
++//! screen, the host encoder) read it from there and are woken through their own events. A still
++//! screen publishes nothing.
++
++use std::ffi::OsStr;
++use std::os::windows::ffi::OsStrExt;
++use std::ptr::null_mut;
++use std::sync::atomic::fence;
++use std::sync::atomic::AtomicU32;
++use std::sync::atomic::AtomicU64;
++use std::sync::atomic::Ordering;
++
++use base::error;
++use base::info;
++use base::AsRawDescriptor;
++use base::Event;
++use base::RawDescriptor;
++use base::VolatileSlice;
++use vm_control::gpu::DisplayParameters;
++use winapi::shared::minwindef::FALSE;
++use winapi::shared::winerror::ERROR_ALREADY_EXISTS;
++use winapi::um::errhandlingapi::GetLastError;
++use winapi::um::handleapi::CloseHandle;
++use winapi::um::handleapi::INVALID_HANDLE_VALUE;
++use winapi::um::memoryapi::CreateFileMappingW;
++use winapi::um::memoryapi::MapViewOfFile;
++use winapi::um::memoryapi::UnmapViewOfFile;
++use winapi::um::memoryapi::FILE_MAP_ALL_ACCESS;
++use winapi::um::processthreadsapi::GetCurrentProcessId;
++use winapi::um::profileapi::QueryPerformanceCounter;
++use winapi::um::profileapi::QueryPerformanceFrequency;
++use winapi::um::synchapi::OpenEventW;
++use winapi::um::synchapi::SetEvent;
++use winapi::um::winnt::LARGE_INTEGER;
++use winapi::um::winnt::EVENT_MODIFY_STATE;
++use winapi::um::winnt::HANDLE;
++use winapi::um::winnt::PAGE_READWRITE;
++
++use crate::DisplayT;
++use crate::GpuDisplayError;
++use crate::GpuDisplayFramebuffer;
++use crate::GpuDisplayResult;
++use crate::GpuDisplaySurface;
++use crate::SurfaceType;
++use crate::SysDisplayT;
++
++const MAGIC: u32 = u32::from_le_bytes(*b"LFR1");
++const MAJOR: u16 = 1;
++const MINOR: u16 = 0;
++const HEADER_SIZE: usize = 4096;
++const SLOT_COUNT: u32 = 3;
++const MAX_CONSUMERS: usize = 8;
++const BYTES_PER_PIXEL: u32 = 4;
++const PAGE: usize = 4096;
++/// The `lvb/1` scanout: RGBA8888 with alpha ignored (`hwcomposer.display_framebuffer_format=rgba`).
++const FORMAT_XB24: u32 = u32::from_le_bytes(*b"XB24");
++const STATE_OPEN: u32 = 1;
++const STATE_CLOSED: u32 = 2;
++
++// Header members (docs/frames.md, "Layout").
++const AT_MAGIC: usize = 0;
++const AT_MAJOR_MINOR: usize = 4;
++const AT_HEADER_SIZE: usize = 8;
++const AT_SLOT_COUNT: usize = 12;
++const AT_SLOT_SIZE: usize = 16;
++const AT_SLOT_OFFSET: usize = 24;
++const AT_WRITER_PID: usize = 32;
++const AT_STATE: usize = 36;
++const AT_PUBLISHED: usize = 40;
++const AT_LATEST: usize = 48;
++const AT_CONSUMERS: usize = 64;
++const AT_SLOTS: usize = 128;
++const SLOT_ENTRY: usize = 64;
++// Slot table entry members.
++const SLOT_SEQ: usize = 0;
++const SLOT_FRAME: usize = 8;
++const SLOT_TIME_US: usize = 16;
++const SLOT_WIDTH: usize = 24;
++const SLOT_HEIGHT: usize = 28;
++const SLOT_STRIDE: usize = 32;
++const SLOT_FORMAT: usize = 36;
++
++fn wide(text: &str) -> Vec<u16> {
++    OsStr::new(text).encode_wide().chain(Some(0)).collect()
++}
++
++/// One ring: the mapping of a scanout and the events of its consumers.
++struct Ring {
++    name: String,
++    mapping: HANDLE,
++    view: *mut u8,
++    slot_size: usize,
++    width: u32,
++    height: u32,
++    pending: Option<u32>,
++    consumers: [Option<(u32, HANDLE)>; MAX_CONSUMERS],
++    qpc_frequency: i64,
++}
++
++impl Ring {
++    fn create(name: &str, width: u32, height: u32) -> GpuDisplayResult<Ring> {
++        let stride = width as usize * BYTES_PER_PIXEL as usize;
++        let slot_size = (stride * height as usize).div_ceil(PAGE) * PAGE;
++        let size = HEADER_SIZE + SLOT_COUNT as usize * slot_size;
++        let wide_name = wide(name);
++        // SAFETY: a pagefile-backed mapping; the name is a NUL-terminated UTF-16 string.
++        let mapping = unsafe {
++            CreateFileMappingW(
++                INVALID_HANDLE_VALUE,
++                null_mut(),
++                PAGE_READWRITE,
++                (size as u64 >> 32) as u32,
++                size as u32,
++                wide_name.as_ptr(),
++            )
++        };
++        if mapping.is_null() {
++            error!("frame ring {}: CreateFileMappingW failed", name);
++            return Err(GpuDisplayError::Allocate);
++        }
++        // SAFETY: trivially safe, reads the thread's last error.
++        let existed = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
++        // SAFETY: `mapping` is a valid mapping handle of at least `size` bytes (or an existing one,
++        // checked below before any slot is used).
++        let view = unsafe { MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, 0) } as *mut u8;
++        if view.is_null() {
++            // SAFETY: we own the handle.
++            unsafe { CloseHandle(mapping) };
++            error!("frame ring {}: MapViewOfFile failed", name);
++            return Err(GpuDisplayError::Allocate);
++        }
++        let mut qpc_frequency: LARGE_INTEGER = Default::default();
++        // SAFETY: writes one LARGE_INTEGER.
++        unsafe { QueryPerformanceFrequency(&mut qpc_frequency) };
++        let ring = Ring {
++            name: name.to_string(),
++            mapping,
++            view,
++            slot_size,
++            width,
++            height,
++            pending: None,
++            consumers: [None; MAX_CONSUMERS],
++            // SAFETY: QuadPart is the whole value of the union.
++            qpc_frequency: unsafe { *qpc_frequency.QuadPart() }.max(1),
++        };
++        if existed && !ring.fits_existing() {
++            error!("frame ring {}: an older ring of another size is still open", name);
++            return Err(GpuDisplayError::Allocate);
++        }
++        ring.write_header();
++        info!(
++            "frame ring {}: {}x{}, {} slots of {} bytes{}",
++            name,
++            width,
++            height,
++            SLOT_COUNT,
++            slot_size,
++            if existed { " (reopened)" } else { "" }
++        );
++        Ok(ring)
++    }
++
++    fn u32_at(&self, offset: usize) -> &AtomicU32 {
++        debug_assert!(offset % 4 == 0 && offset < HEADER_SIZE);
++        // SAFETY: `offset` is an aligned member of the header inside the mapped view, which lives
++        // as long as `self`.
++        unsafe { AtomicU32::from_ptr(self.view.add(offset) as *mut u32) }
++    }
++
++    fn u64_at(&self, offset: usize) -> &AtomicU64 {
++        debug_assert!(offset % 8 == 0 && offset < HEADER_SIZE);
++        // SAFETY: as in `u32_at`.
++        unsafe { AtomicU64::from_ptr(self.view.add(offset) as *mut u64) }
++    }
++
++    fn slot_entry(slot: u32, member: usize) -> usize {
++        AT_SLOTS + slot as usize * SLOT_ENTRY + member
++    }
++
++    /// An existing mapping of the same name (a consumer kept it open) is reused only if it is a
++    /// ring with our slot layout and large enough slots.
++    fn fits_existing(&self) -> bool {
++        let magic = self.u32_at(AT_MAGIC).load(Ordering::Acquire);
++        magic == 0
++            || (magic == MAGIC
++                && self.u32_at(AT_SLOT_COUNT).load(Ordering::Relaxed) == SLOT_COUNT
++                && self.u64_at(AT_SLOT_SIZE).load(Ordering::Relaxed) as usize == self.slot_size)
++    }
++
++    fn write_header(&self) {
++        self.u32_at(AT_MAJOR_MINOR)
++            .store(MAJOR as u32 | (MINOR as u32) << 16, Ordering::Relaxed);
++        self.u32_at(AT_HEADER_SIZE)
++            .store(HEADER_SIZE as u32, Ordering::Relaxed);
++        self.u32_at(AT_SLOT_COUNT)
++            .store(SLOT_COUNT, Ordering::Relaxed);
++        self.u64_at(AT_SLOT_SIZE)
++            .store(self.slot_size as u64, Ordering::Relaxed);
++        self.u64_at(AT_SLOT_OFFSET)
++            .store(HEADER_SIZE as u64, Ordering::Relaxed);
++        // SAFETY: trivially safe.
++        self.u32_at(AT_WRITER_PID)
++            .store(unsafe { GetCurrentProcessId() }, Ordering::Relaxed);
++        self.u32_at(AT_STATE).store(STATE_OPEN, Ordering::Relaxed);
++        self.u32_at(AT_MAGIC).store(MAGIC, Ordering::Release);
++    }
++
++    fn now_us(&self) -> u64 {
++        let mut counter: LARGE_INTEGER = Default::default();
++        // SAFETY: writes one LARGE_INTEGER.
++        unsafe { QueryPerformanceCounter(&mut counter) };
++        // SAFETY: QuadPart is the whole value of the union.
++        let ticks = unsafe { *counter.QuadPart() } as i128;
++        (ticks * 1_000_000 / self.qpc_frequency as i128) as u64
++    }
++
++    fn stride(&self) -> u32 {
++        self.width * BYTES_PER_PIXEL
++    }
++
++    /// The slot the next frame is written into (never the newest one), marked "being written".
++    fn begin_frame(&mut self) -> (*mut u8, usize) {
++        let slot = match self.pending {
++            Some(slot) => slot,
++            None => {
++                let slot = if self.u64_at(AT_PUBLISHED).load(Ordering::Relaxed) == 0 {
++                    0
++                } else {
++                    (self.u32_at(AT_LATEST).load(Ordering::Relaxed) + 1) % SLOT_COUNT
++                };
++                // Odd while written (it stays odd if a previous writer died in the middle).
++                let seq = self.u64_at(Self::slot_entry(slot, SLOT_SEQ));
++                seq.store(seq.load(Ordering::Relaxed) | 1, Ordering::Relaxed);
++                fence(Ordering::Release);
++                self.pending = Some(slot);
++                slot
++            }
++        };
++        // SAFETY: slot `slot` lies inside the mapped view (header + SLOT_COUNT slots).
++        let start = unsafe { self.view.add(HEADER_SIZE + slot as usize * self.slot_size) };
++        (start, self.stride() as usize * self.height as usize)
++    }
++
++    /// Completes the pending slot: fills its entry, makes it the newest frame, wakes consumers.
++    fn publish(&mut self) {
++        let Some(slot) = self.pending.take() else {
++            return;
++        };
++        let frame = self.u64_at(AT_PUBLISHED).load(Ordering::Relaxed) + 1;
++        let entry = |member| Self::slot_entry(slot, member);
++        self.u64_at(entry(SLOT_FRAME)).store(frame, Ordering::Relaxed);
++        self.u64_at(entry(SLOT_TIME_US))
++            .store(self.now_us(), Ordering::Relaxed);
++        self.u32_at(entry(SLOT_WIDTH))
++            .store(self.width, Ordering::Relaxed);
++        self.u32_at(entry(SLOT_HEIGHT))
++            .store(self.height, Ordering::Relaxed);
++        self.u32_at(entry(SLOT_STRIDE))
++            .store(self.stride(), Ordering::Relaxed);
++        self.u32_at(entry(SLOT_FORMAT))
++            .store(FORMAT_XB24, Ordering::Relaxed);
++        self.u64_at(entry(SLOT_SEQ)).fetch_add(1, Ordering::Release);
++        self.u32_at(AT_LATEST).store(slot, Ordering::Release);
++        self.u64_at(AT_PUBLISHED).store(frame, Ordering::Release);
++        self.wake_consumers();
++    }
++
++    /// Sets the event of every registered consumer; an event that cannot be opened frees its entry.
++    fn wake_consumers(&mut self) {
++        for index in 0..MAX_CONSUMERS {
++            let at = AT_CONSUMERS + index * 8;
++            let pid = (self.u64_at(at).load(Ordering::Acquire) & 0xffff_ffff) as u32;
++            if let Some((cached, handle)) = self.consumers[index] {
++                if cached == pid {
++                    // SAFETY: `handle` is an event handle we opened and still own.
++                    unsafe { SetEvent(handle) };
++                    continue;
++                }
++                // SAFETY: we own the handle; the entry now names another consumer or none.
++                unsafe { CloseHandle(handle) };
++                self.consumers[index] = None;
++            }
++            if pid == 0 {
++                continue;
++            }
++            let name = wide(&format!("{}-c{}", self.name, index));
++            // SAFETY: the name is a NUL-terminated UTF-16 string.
++            let handle = unsafe { OpenEventW(EVENT_MODIFY_STATE, FALSE, name.as_ptr()) };
++            if handle.is_null() {
++                let _ = self.u64_at(at).compare_exchange(
++                    pid as u64,
++                    0,
++                    Ordering::AcqRel,
++                    Ordering::Relaxed,
++                );
++                continue;
++            }
++            // SAFETY: `handle` was just opened with EVENT_MODIFY_STATE.
++            unsafe { SetEvent(handle) };
++            self.consumers[index] = Some((pid, handle));
++        }
++    }
++}
++
++impl Drop for Ring {
++    fn drop(&mut self) {
++        self.u32_at(AT_STATE).store(STATE_CLOSED, Ordering::Release);
++        self.wake_consumers();
++        for (_, handle) in self.consumers.iter_mut().filter_map(Option::take) {
++            // SAFETY: we own the handle.
++            unsafe { CloseHandle(handle) };
++        }
++        // SAFETY: the view and the mapping are ours; nothing refers to them after this.
++        unsafe {
++            UnmapViewOfFile(self.view as _);
++            CloseHandle(self.mapping);
++        }
++    }
++}
++
++struct RingSurface {
++    ring: Ring,
++}
++
++impl GpuDisplaySurface for RingSurface {
++    fn framebuffer(&mut self) -> Option<GpuDisplayFramebuffer> {
++        let stride = self.ring.stride();
++        let (start, len) = self.ring.begin_frame();
++        // SAFETY: `start..start + len` is one slot of the mapped view, owned by the ring for as
++        // long as the returned framebuffer borrows `self`.
++        let slice = unsafe { VolatileSlice::from_raw_parts(start, len) };
++        Some(GpuDisplayFramebuffer::new(slice, stride, BYTES_PER_PIXEL))
++    }
++
++    fn flip(&mut self) {
++        self.ring.publish();
++    }
++}
++
++/// The frame ring display: one ring per scanout, named `<base>-<scanout>`.
++pub struct DisplayRing {
++    base: String,
++    /// Never signalled; the display has no events of its own.
++    event: Event,
++}
++
++impl DisplayRing {
++    pub fn new(base: &str) -> GpuDisplayResult<DisplayRing> {
++        let event = Event::new().map_err(|_| GpuDisplayError::CreateEvent)?;
++        Ok(DisplayRing {
++            base: base.to_string(),
++            event,
++        })
++    }
++}
++
++impl DisplayT for DisplayRing {
++    fn create_surface(
++        &mut self,
++        parent_surface_id: Option<u32>,
++        _surface_id: u32,
++        scanout_id: Option<u32>,
++        display_params: &DisplayParameters,
++        _surf_type: SurfaceType,
++    ) -> GpuDisplayResult<Box<dyn GpuDisplaySurface>> {
++        if parent_surface_id.is_some() {
++            return Err(GpuDisplayError::Unsupported);
++        }
++        let (width, height) = display_params.get_virtual_display_size();
++        let name = format!("{}-{}", self.base, scanout_id.unwrap_or(0));
++        Ok(Box::new(RingSurface {
++            ring: Ring::create(&name, width, height)?,
++        }))
++    }
++}
++
++impl SysDisplayT for DisplayRing {}
++
++impl AsRawDescriptor for DisplayRing {
++    fn as_raw_descriptor(&self) -> RawDescriptor {
++        self.event.as_raw_descriptor()
++    }
++}
+diff --git a/gpu_display/src/lib.rs b/gpu_display/src/lib.rs
+index bea90e4..60ae76a 100644
+--- a/gpu_display/src/lib.rs
++++ b/gpu_display/src/lib.rs
+@@ -33,6 +33,8 @@ mod event_device;
+ mod gpu_display_android;
+ #[cfg(feature = "android_display_stub")]
+ mod gpu_display_android_stub;
++#[cfg(windows)]
++mod gpu_display_ring;
+ mod gpu_display_stub;
+ #[cfg(windows)]
+ mod gpu_display_win;
+@@ -477,6 +479,23 @@ impl GpuDisplay {
+         Err(GpuDisplayError::Unsupported)
+     }
+ 
++    /// Opens the Luzarix frame ring display: scanout frames go to the shared-memory rings
++    /// `<name>-<scanout>` (`lfr/1`).
++    #[cfg(windows)]
++    pub fn open_ring(name: &str) -> GpuDisplayResult<GpuDisplay> {
++        let display = gpu_display_ring::DisplayRing::new(name)?;
++        let wait_ctx = WaitContext::new()?;
++        wait_ctx.add(&display, DisplayEventToken::Display)?;
++
++        Ok(GpuDisplay {
++            inner: Box::new(display),
++            next_id: 1,
++            event_devices: Default::default(),
++            surfaces: Default::default(),
++            wait_ctx,
++        })
++    }
++
+     pub fn open_stub() -> GpuDisplayResult<GpuDisplay> {
+         let display = gpu_display_stub::DisplayStub::new()?;
+         let wait_ctx = WaitContext::new()?;
+diff --git a/vm_control/src/sys/windows/gpu.rs b/vm_control/src/sys/windows/gpu.rs
+index 15c2bbc..5dd5023 100644
+--- a/vm_control/src/sys/windows/gpu.rs
++++ b/vm_control/src/sys/windows/gpu.rs
+@@ -83,7 +83,10 @@ impl ProvideDisplayData for DisplayDataProvider {
+ }
+ 
+ fn adjust_virtual_display_size(width: u32, height: u32, is_4k_uhd_enabled: bool) -> (u32, u32) {
+-    let (max_width, max_height) = if is_4k_uhd_enabled {
++    // Luzarix: phones are portrait and often larger than 1080p (up to 1440x3120). The soft maximum
++    // bounds the long and the short side of the display, at the 4K UHD size whenever the display is
++    // portrait; a landscape window keeps the original limits.
++    let (max_long, max_short) = if is_4k_uhd_enabled || height > width {
+         (
+             DISPLAY_WIDTH_SOFT_MAX_4K_UHD_ENABLED,
+             DISPLAY_HEIGHT_SOFT_MAX_4K_UHD_ENABLED,
+@@ -91,6 +94,11 @@ fn adjust_virtual_display_size(width: u32, height: u32, is_4k_uhd_enabled: bool)
+     } else {
+         (DISPLAY_WIDTH_SOFT_MAX, DISPLAY_HEIGHT_SOFT_MAX)
+     };
++    let (max_width, max_height) = if height > width {
++        (max_short, max_long)
++    } else {
++        (max_long, max_short)
++    };
+     let width = std::cmp::min(width, max_width);
+     let height = std::cmp::min(height, max_height);
+     // Widths that aren't a multiple of 8 break gfxstream: b/156110663.
+-- 
+2.54.0.windows.1
+

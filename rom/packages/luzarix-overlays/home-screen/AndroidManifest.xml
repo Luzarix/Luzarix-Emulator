@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright 2026 The Luzarix Authors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- The home screen of every phone has 4 by 4 icons (Launcher3 itself takes 4 or 5 columns by the size of the screen), and
+     a folder is a light glass, which can be told from every wallpaper; no empty search bar on tablets. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.luzarix.overlay.homescreen">
+    <application android:hasCode="false" />
+    <overlay
+        android:targetPackage="com.android.launcher3"
+        android:isStatic="true"
+        android:priority="20" />
+</manifest>

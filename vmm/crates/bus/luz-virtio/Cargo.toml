@@ -1,0 +1,13 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "luz-virtio"
+description = "Virtio core: queues (split and packed, EVENT_IDX, indirect), features, PCI and MMIO transports, the VirtioDevice trait."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

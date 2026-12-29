@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright 2026 The Luzarix Authors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- The app's own name is cut under its icon. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.luzarix.overlay.recordername">
+    <application android:hasCode="false" />
+    <overlay
+        android:targetPackage="org.fossify.voicerecorder"
+        android:isStatic="true"
+        android:priority="10" />
+</manifest>

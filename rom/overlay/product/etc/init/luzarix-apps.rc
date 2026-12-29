@@ -1,0 +1,15 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+# The optional apps the owner of this device picked (ADR 0051, ro.boot.luzarix.apps=clock,music): they are in the image,
+# with a rule that keeps each off a new device. This takes the rules of the picked ones away before Android reads them.
+
+service luzarix-apps /product/bin/luzarix-agentd apps
+    user root
+    group root
+    seclabel u:r:luzarix_agent:s0
+    disabled
+    oneshot
+    stdio_to_kmsg
+
+on post-fs-data && property:ro.boot.luzarix.apps=*
+    exec_start luzarix-apps

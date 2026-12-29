@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright 2026 The Luzarix Authors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- What Android's home screen asks a phone's maker for: the first arrangement of the icons, and a clock to put on it. The home
+     screen looks for a system app that receives PARTNER_CUSTOMIZATION and reads its resources. No code of ours runs: the
+     widget's receiver is Android's own class, and the clock's view keeps the time by itself. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.luzarix.look">
+    <application android:hasCode="false" android:label="@string/clock">
+        <receiver android:name=".HomeLayout" android:exported="true">
+            <intent-filter>
+                <action android:name="com.android.launcher3.action.PARTNER_CUSTOMIZATION" />
+            </intent-filter>
+        </receiver>
+        <receiver android:name="android.appwidget.AppWidgetProvider" android:exported="false" android:label="@string/clock">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/clock_widget" />
+        </receiver>
+    </application>
+</manifest>

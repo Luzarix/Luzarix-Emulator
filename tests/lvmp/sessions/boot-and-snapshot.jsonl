@@ -1,0 +1,38 @@
+{"lvmp_session": 1, "lvmp": "1.0", "name": "boot-and-snapshot", "board": "lvb-x86-64-minimal", "source": "hand-written reference (WU-A0-05); replaced by a recording of luzvm at stage A4"}
+{"t_ms":0,"from":"client","message":{"jsonrpc":"2.0","id":1,"request_id":"engine-0001","method":"session.hello","params":{"client":"luzarix-engine/2026.11","versions":["1.0"],"events":["vm.state_changed","vm.boot_completed","agent.health_changed"]}}}
+{"t_ms":3,"from":"server","message":{"jsonrpc":"2.0","id":1,"request_id":"engine-0001","result":{"version":"1.0","server":"luzvm/0.1.0","board":"lvb-x86-64-minimal","arch":"x86_64","methods":["session.hello","vm.status","vm.pause","vm.resume","vm.shutdown","vm.kill","vm.stats","snapshot.save","snapshot.list","input.touch","input.text","display.info","display.screenshot","gnss.location.set","sensor.set","modem.sms.deliver","agent.health"],"events":["vm.state_changed","vm.boot_completed","vm.guest_panic","agent.health_changed","display.stream_stopped"]}}}
+{"t_ms":43,"from":"client","message":{"jsonrpc":"2.0","id":2,"request_id":"engine-0002","method":"vm.status"}}
+{"t_ms":46,"from":"server","message":{"jsonrpc":"2.0","id":2,"request_id":"engine-0002","result":{"state":"booting","uptime_ms":1830,"boot_completed":false,"pid":14820}}}
+{"t_ms":86,"from":"server","message":{"jsonrpc":"2.0","method":"vm.state_changed","params":{"state":"running","reason":"sys.boot_completed"}}}
+{"t_ms":126,"from":"server","message":{"jsonrpc":"2.0","method":"vm.boot_completed","params":{"boot_ms":17450}}}
+{"t_ms":166,"from":"server","message":{"jsonrpc":"2.0","method":"agent.health_changed","params":{"connected":true,"version":"0.1.0","boot_completed":true}}}
+{"t_ms":206,"from":"client","message":{"jsonrpc":"2.0","id":3,"request_id":"engine-0003","method":"vm.status"}}
+{"t_ms":209,"from":"server","message":{"jsonrpc":"2.0","id":3,"request_id":"engine-0003","result":{"state":"running","uptime_ms":17602,"boot_completed":true,"adb_port":46001,"pid":14820}}}
+{"t_ms":249,"from":"client","message":{"jsonrpc":"2.0","id":4,"request_id":"engine-0004","method":"vm.resume"}}
+{"t_ms":252,"from":"server","message":{"jsonrpc":"2.0","id":4,"request_id":"engine-0004","error":{"code":-32001,"message":"vm.resume needs a paused VM","data":{"kind":"vm_state","retryable":false,"detail":"state=running"}}}}
+{"t_ms":292,"from":"client","message":{"jsonrpc":"2.0","id":5,"request_id":"engine-0005","method":"display.info"}}
+{"t_ms":295,"from":"server","message":{"jsonrpc":"2.0","id":5,"request_id":"engine-0005","result":{"displays":[{"index":0,"width":720,"height":1280,"dpi":320,"refresh_hz":30,"rotation":"portrait"}]}}}
+{"t_ms":335,"from":"client","message":{"jsonrpc":"2.0","id":6,"request_id":"engine-0006","method":"input.touch","params":{"events":[{"action":"down","pointer":0,"x":360,"y":1100},{"action":"up","pointer":0,"x":360,"y":1100}]}}}
+{"t_ms":338,"from":"server","message":{"jsonrpc":"2.0","id":6,"request_id":"engine-0006","result":{}}}
+{"t_ms":378,"from":"client","message":{"jsonrpc":"2.0","id":7,"request_id":"engine-0007","method":"input.text","params":{"text":"Привет, Luzarix"}}}
+{"t_ms":381,"from":"server","message":{"jsonrpc":"2.0","id":7,"request_id":"engine-0007","result":{}}}
+{"t_ms":421,"from":"client","message":{"jsonrpc":"2.0","id":8,"request_id":"engine-0008","method":"gnss.location.set","params":{"latitude":55.7539,"longitude":37.6208,"altitude_m":144.0,"accuracy_m":5.0,"satellites":9}}}
+{"t_ms":424,"from":"server","message":{"jsonrpc":"2.0","id":8,"request_id":"engine-0008","result":{}}}
+{"t_ms":464,"from":"client","message":{"jsonrpc":"2.0","id":9,"request_id":"engine-0009","method":"sensor.set","params":{"sensor":"accelerometer","values":[0.0,9.81,0.3]}}}
+{"t_ms":467,"from":"server","message":{"jsonrpc":"2.0","id":9,"request_id":"engine-0009","result":{}}}
+{"t_ms":507,"from":"client","message":{"jsonrpc":"2.0","id":10,"request_id":"engine-0010","method":"modem.sms.deliver","params":{"sender":"+15550100","text":"Code 4821"}}}
+{"t_ms":510,"from":"server","message":{"jsonrpc":"2.0","id":10,"request_id":"engine-0010","result":{}}}
+{"t_ms":550,"from":"client","message":{"jsonrpc":"2.0","id":11,"request_id":"engine-0011","method":"display.screenshot","params":{"path":"D:/data/devices/0d8f/screenshot-0001.png"}}}
+{"t_ms":553,"from":"server","message":{"jsonrpc":"2.0","id":11,"request_id":"engine-0011","result":{"path":"D:/data/devices/0d8f/screenshot-0001.png","width":720,"height":1280}}}
+{"t_ms":593,"from":"client","message":{"jsonrpc":"2.0","id":12,"request_id":"engine-0012","method":"snapshot.save","params":{"name":"after-login"}}}
+{"t_ms":596,"from":"server","message":{"jsonrpc":"2.0","id":12,"request_id":"engine-0012","result":{"name":"after-login","size_bytes":734003200,"created_at":"2026-11-29T18:04:11Z","format_version":1}}}
+{"t_ms":636,"from":"client","message":{"jsonrpc":"2.0","id":13,"request_id":"engine-0013","method":"snapshot.list"}}
+{"t_ms":639,"from":"server","message":{"jsonrpc":"2.0","id":13,"request_id":"engine-0013","result":{"snapshots":[{"name":"after-login","size_bytes":734003200,"created_at":"2026-11-29T18:04:11Z","format_version":1}]}}}
+{"t_ms":679,"from":"client","message":{"jsonrpc":"2.0","id":14,"request_id":"engine-0014","method":"vm.teleport"}}
+{"t_ms":682,"from":"server","message":{"jsonrpc":"2.0","id":14,"request_id":"engine-0014","error":{"code":-32601,"message":"no method vm.teleport","data":{"kind":"method_not_found","retryable":false}}}}
+{"t_ms":722,"from":"client","message":{"jsonrpc":"2.0","id":15,"request_id":"engine-0015","method":"vm.stats"}}
+{"t_ms":725,"from":"server","message":{"jsonrpc":"2.0","id":15,"request_id":"engine-0015","result":{"cpu":{"vcpus":2,"usage_percent":23.5,"exits_per_second":4120},"memory":{"guest_mib":2048,"host_resident_mib":1311,"balloon_mib":0},"disk":{"read_bytes":402653184,"write_bytes":52428800},"net":{"read_bytes":1048576,"write_bytes":262144}}}}
+{"t_ms":765,"from":"client","message":{"jsonrpc":"2.0","id":16,"request_id":"engine-0016","method":"vm.shutdown","params":{"timeout_ms":15000}}}
+{"t_ms":768,"from":"server","message":{"jsonrpc":"2.0","method":"vm.state_changed","params":{"state":"stopping"}}}
+{"t_ms":808,"from":"server","message":{"jsonrpc":"2.0","id":16,"request_id":"engine-0016","result":{}}}
+{"t_ms":848,"from":"server","message":{"jsonrpc":"2.0","method":"vm.state_changed","params":{"state":"stopped"}}}

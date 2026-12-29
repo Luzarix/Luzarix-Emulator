@@ -1,0 +1,43 @@
+{
+  "$schema": "../config.schema.json",
+  "luz_config": "1.0",
+  "profile": "testing",
+  "image": {
+    "id": "android-17-x86_64-none",
+    "version": "2026.12.1"
+  },
+  "cpu": {
+    "count": 3,
+    "hidden_features": [
+      "avx512f"
+    ]
+  },
+  "memory": {
+    "size_mib": 3072
+  },
+  "display": {
+    "width": 1080,
+    "height": 2340,
+    "dpi": 440,
+    "refresh_hz": 60
+  },
+  "gpu": {
+    "mode": "guest-cpu"
+  },
+  "devices": {
+    "sound": false,
+    "uart": true
+  },
+  "kernel": {
+    "extra_cmdline": [
+      "printk.devkmsg=on"
+    ]
+  },
+  "boot_properties": {
+    "androidboot.lcd_density": "440"
+  },
+  "disks": {
+    "userdata_size_mib": 12288
+  },
+  "power_mode": "balanced"
+}

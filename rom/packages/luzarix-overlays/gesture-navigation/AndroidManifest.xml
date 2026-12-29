@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright 2026 The Luzarix Authors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- A new device is used with gestures, without the row of Back, Home and Recent apps. The values are those of Android's own overlay
+     for gestures; this one has the lowest priority, so the choice in Settings (System, Navigation mode) wins. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.luzarix.overlay.gesturenavigation">
+    <application android:hasCode="false" />
+    <overlay
+        android:targetPackage="android"
+        android:isStatic="true"
+        android:priority="0" />
+</manifest>

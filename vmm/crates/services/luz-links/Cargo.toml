@@ -1,0 +1,19 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "luz-links"
+description = "Host ends of the board's channels: touch and keyboard, the ADB bridge, vsock sinks, the luz-net child (ADR 0027)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+getrandom.workspace = true
+luz-agent.workspace = true
+luz-platform.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

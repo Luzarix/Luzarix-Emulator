@@ -1,0 +1,37 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "luzvm"
+description = "The runtime of one device: assemble it, run crosvm, serve LVMP."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+build = "../delay_load.rs"
+
+[dependencies]
+luz-agent.workspace = true
+luz-camera.workspace = true
+luz-control.workspace = true
+luz-device.workspace = true
+luz-frames.workspace = true
+luz-graphics.workspace = true
+luz-hal-host.workspace = true
+luz-links.workspace = true
+luz-platform.workspace = true
+luz-probe.workspace = true
+luz-signals.workspace = true
+luz-sound.workspace = true
+luz-time.workspace = true
+luz-video.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+luz-api.workspace = true
+luz-library.workspace = true
+luz-runner.workspace = true
+
+[lints]
+workspace = true

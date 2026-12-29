@@ -1,0 +1,52 @@
+;; Copyright 2026 The Luzarix Authors
+;; SPDX-License-Identifier: Apache-2.0
+; Luzarix: domain of luzarix-agentd (ADR 0003), appended to product_sepolicy.cil by the image pipeline.
+; Permissive in the first version (the agent answers only the authenticated host and runs a fixed list of
+; operations); its own allow rules replace `typepermissive` at the hardening stage (A8).
+(type luzarix_agent)
+(roletype r luzarix_agent)
+(typeattributeset domain (luzarix_agent))
+(typeattributeset coredomain (luzarix_agent))
+(typepermissive luzarix_agent)
+(type luzarix_agent_exec)
+(roletype object_r luzarix_agent_exec)
+(typeattributeset file_type (luzarix_agent_exec))
+(typeattributeset exec_type (luzarix_agent_exec))
+(typeattributeset system_file_type (luzarix_agent_exec))
+(allow init luzarix_agent_exec (file (read getattr map execute open)))
+(allow init luzarix_agent (process (transition siginh rlimitinh)))
+(dontaudit init luzarix_agent (process (noatsecure)))
+(allow luzarix_agent luzarix_agent_exec (file (entrypoint read getattr map execute open)))
+(typetransition init luzarix_agent_exec process luzarix_agent)
+; system_server serves the agent's `cmd` requests: it uses the caller's stdio and calls back its result receiver.
+(allow system_server luzarix_agent (fd (use)))
+(allow system_server luzarix_agent (fifo_file (read write getattr append)))
+(allow system_server luzarix_agent (binder (call transfer)))
+; adb shell asks the UI-tree server (luzarix-ui, `luzarix-agentd ui dump`) that the agent may have started:
+; the same screen contents uiautomator gives shell.
+(allow shell luzarix_agent_exec (file (read getattr map execute open execute_no_trans)))
+(allow shell luzarix_agent (unix_stream_socket (connectto)))
+; Apps hand the UI-tree server (an accessibility client in the agent's domain) their nodes through binder
+; callbacks, as they do to uiautomator in the shell domain.
+(allow appdomain luzarix_agent (binder (call transfer)))
+; The board's input method (rom/packages/luzarix-ime, a priv-app) takes typed text from the agent's abstract socket
+; @luzarix-ime; the agent serves only the package's own uid (SO_PEERCRED). An app runs with MLS categories and the
+; agent at s0: the MLS rule of connectto needs one side trusted, as system daemons that apps reach are.
+(allow priv_app luzarix_agent (unix_stream_socket (connectto)))
+(typeattributeset mlstrustedsubject (luzarix_agent))
+; The board's battery (goldfish battery on ACPI GFSH0001) is battery info, as on a phone: the health
+; HAL reads it (hal_health_server may read sysfs_batteryinfo).
+(genfscon sysfs "/class/power_supply" (u object_r sysfs_batteryinfo ((s0) (s0))))
+(genfscon sysfs "/devices/platform/GFSH0001:00/power_supply" (u object_r sysfs_batteryinfo ((s0) (s0))))
+(genfscon sysfs "/devices/platform/GFSH0001:00/power_supply/ac/wakeup" (u object_r sysfs_wakeup ((s0) (s0))))
+(genfscon sysfs "/devices/platform/GFSH0001:00/power_supply/battery/wakeup" (u object_r sysfs_wakeup ((s0) (s0))))
+; The cameras (rom/packages/luzarix-camera, ADR 0038): init lays the board's folders over the camera HAL's own. The
+; platform lets it mount on `vendor_file` (the libraries), but not on the folder of the cameras' descriptions.
+(allow init vendor_configs_file (dir (mounton)))
+; The codec service (rom/packages/luzarix-video, ADR 0041) runs in the policy's own domain for codecs. It asks the host over
+; vsock, as the board's other vendor services do.
+(typeattributeset unconstrained_vsock_violators (mediacodec))
+(allow mediacodec self (vsock_socket (create connect read write getattr getopt setopt shutdown)))
+; The message queues of a video are memory the app makes (memfd). The platform lets its own codec service
+; (mediaswcodec) take that of apps; without the same here every app ends at its first video.
+(allow mediacodec appdomain (memfd_file (read write getattr map)))

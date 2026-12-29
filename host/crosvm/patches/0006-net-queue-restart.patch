@@ -1,0 +1,34 @@
+From 9ab7514ecaaa4383114fcfcd9134aa6d28afebf9 Mon Sep 17 00:00:00 2001
+From: The Luzarix Authors <noreply@luzarix.invalid>
+Date: Tue, 1 Dec 2026 02:12:44 +0200
+Subject: [PATCH] Luzarix 0006: vhost-user net (Windows) restarts queues
+ without taking the backend down
+
+---
+ devices/device_virtio_net/src/vhost_user/sys/windows.rs | 9 +++++++--
+ 1 file changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/devices/device_virtio_net/src/vhost_user/sys/windows.rs b/devices/device_virtio_net/src/vhost_user/sys/windows.rs
+index cabf446..cd182be 100644
+--- a/devices/device_virtio_net/src/vhost_user/sys/windows.rs
++++ b/devices/device_virtio_net/src/vhost_user/sys/windows.rs
+@@ -162,9 +162,14 @@ pub(crate) fn start_queue<T: 'static + IntoAsync + TapT>(
+     queue: virtio::Queue,
+     _mem: GuestMemory,
+ ) -> anyhow::Result<()> {
+-    if backend.workers.get(idx).is_some() {
++    // Luzarix: `workers` is a fixed array, so `get(idx)` is always `Some`; only a running worker is
++    // stopped, and a worker that already ended must not take the backend down when the guest
++    // re-initialises its queues.
++    if backend.workers.get(idx).is_some_and(Option::is_some) {
+         warn!("Starting new queue handler without stopping old handler");
+-        backend.stop_queue(idx)?;
++        if let Err(error) = backend.stop_queue(idx) {
++            warn!("net queue {}: the old handler did not stop cleanly: {:#}", idx, error);
++        }
+     }
+ 
+     let overlapped_wrapper =
+-- 
+2.54.0.windows.1
+

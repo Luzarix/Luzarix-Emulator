@@ -1,0 +1,629 @@
+{
+  "$defs": {
+    "CpuConfig": {
+      "additionalProperties": false,
+      "description": "vCPU count and features hidden from the guest (compatibility tests).",
+      "properties": {
+        "count": {
+          "format": "uint8",
+          "maximum": 8,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "hidden_features": {
+          "description": "CPUID / ID register features masked out (`avx512f`, `sha`); required `lvb/1` features cannot be hidden.",
+          "items": {
+            "pattern": "^[a-z0-9_]+$",
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "DiskConfig": {
+      "additionalProperties": false,
+      "description": "Sizes of per-device disks.",
+      "properties": {
+        "userdata_size_mib": {
+          "format": "uint32",
+          "maximum": 262144,
+          "minimum": 2048,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "DisplayConfig": {
+      "additionalProperties": false,
+      "description": "Main display.",
+      "properties": {
+        "dpi": {
+          "format": "uint16",
+          "maximum": 640,
+          "minimum": 120,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "height": {
+          "format": "uint32",
+          "maximum": 7680,
+          "minimum": 320,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "keep_on": {
+          "description": "1.1: the screen never goes dark — no timeout, no lock screen, the power key does nothing\n(ADR 0007, 0008); for a device on a desk in a window. Absent: off.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "refresh_hz": {
+          "description": "30, 60, 90 or 120. 30 is a display of 60 Hz on which Android renders at most 30 frames a second (ADR 0042).",
+          "format": "uint16",
+          "maximum": 120,
+          "minimum": 30,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "width": {
+          "format": "uint32",
+          "maximum": 7680,
+          "minimum": 320,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Generation": {
+      "description": "Mobile network generation.",
+      "enum": [
+        "2g",
+        "3g",
+        "4g",
+        "5g"
+      ],
+      "type": "string"
+    },
+    "GpuConfig": {
+      "additionalProperties": false,
+      "description": "GPU choice.",
+      "properties": {
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GpuMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "GpuMode": {
+      "description": "Graphics path of the guest. The values of 1.0–1.2 are still read: `2d` = `guest-cpu`,\n`gfxstream` = `gpu`.",
+      "oneOf": [
+        {
+          "const": "auto",
+          "description": "1.3: `gpu` when the host can render the guest (a GPU with Vulkan), otherwise `guest-cpu`;\na device that cannot start on the GPU starts on `guest-cpu` with a notice.",
+          "type": "string"
+        },
+        {
+          "const": "gpu",
+          "description": "The host GPU renders: the guest's ANGLE on the gfxstream Vulkan driver, the host's Vulkan driver.",
+          "type": "string"
+        },
+        {
+          "const": "host-cpu",
+          "description": "1.3: the same stream rendered by SwiftShader on the host.",
+          "type": "string"
+        },
+        {
+          "const": "guest-cpu",
+          "description": "SwiftShader in the guest, 2D scanout (phase A; works everywhere).",
+          "type": "string"
+        }
+      ]
+    },
+    "ImageRef": {
+      "additionalProperties": false,
+      "description": "Which Android image the device boots (`docs/packs.md`).",
+      "properties": {
+        "id": {
+          "description": "Image pack id (`android-17-x86_64-none`).",
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+          "type": "string"
+        },
+        "version": {
+          "description": "Pack version; absent means the newest installed one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "KernelConfig": {
+      "additionalProperties": false,
+      "description": "Kernel parameters appended to the board command line.",
+      "properties": {
+        "extra_cmdline": {
+          "items": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "MemoryConfig": {
+      "additionalProperties": false,
+      "description": "Guest memory.",
+      "properties": {
+        "size_mib": {
+          "description": "Multiple of 256.",
+          "format": "uint32",
+          "maximum": 65536,
+          "minimum": 1024,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "NetworkConfig": {
+      "description": "The device's network; absent means Wi-Fi.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "A Wi-Fi access point with its own name per device.",
+          "properties": {
+            "mode": {
+              "const": "wifi",
+              "type": "string"
+            },
+            "proxy": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ProxyUrl"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "proxy_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ProxyId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1.4: a proxy of the service's list (`lea/1` `proxies.*`, ADR 0049) instead of `proxy`."
+            }
+          },
+          "required": [
+            "mode"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A mobile network of a catalog operator: SIM, APN and signal.",
+          "properties": {
+            "country": {
+              "description": "ISO 3166-1 alpha-2 country of the operator.",
+              "pattern": "^[A-Za-z]{2}$",
+              "type": "string"
+            },
+            "generation": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Generation"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Network generation; absent: the newest the operator offers."
+            },
+            "mode": {
+              "const": "mobile",
+              "type": "string"
+            },
+            "number": {
+              "description": "The SIM's phone number; absent: a number of the operator's country, kept by the device.",
+              "pattern": "^\\+?[0-9]{3,15}$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "operator": {
+              "description": "MCC+MNC of the operator; absent: a random nationwide operator of the country.",
+              "pattern": "^[0-9]{5,6}$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "proxy": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ProxyUrl"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "proxy_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ProxyId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1.4: a proxy of the service's list (`lea/1` `proxies.*`, ADR 0049) instead of `proxy`."
+            }
+          },
+          "required": [
+            "mode",
+            "country"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "No network at all.",
+          "properties": {
+            "mode": {
+              "const": "none",
+              "type": "string"
+            }
+          },
+          "required": [
+            "mode"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "OptionalDevices": {
+      "additionalProperties": false,
+      "description": "Optional `lvb/1` devices switched on or off; absent means the profile default.",
+      "properties": {
+        "balloon": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "ethernet": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "gamepad": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "pvpanic": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "sound": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "uart": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "video_decoding": {
+          "description": "1.4: the host's graphics card decodes the videos of apps (ADR 0041).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "wifi": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PowerMode": {
+      "description": "Power mode of the device.",
+      "enum": [
+        "performance",
+        "balanced",
+        "eco"
+      ],
+      "type": "string"
+    },
+    "Profile": {
+      "description": "Usage profile of a device.",
+      "oneOf": [
+        {
+          "const": "minimal",
+          "description": "Weak PCs (6 GB RAM, 3 CPU, no GPU): one device.",
+          "type": "string"
+        },
+        {
+          "const": "automation",
+          "description": "Luzarix scenarios, many devices, no window.",
+          "type": "string"
+        },
+        {
+          "const": "testing",
+          "description": "App testing: full hardware and signals, snapshots, faults.",
+          "type": "string"
+        },
+        {
+          "const": "performance",
+          "description": "Heavy apps and games (stage B7).",
+          "type": "string"
+        }
+      ]
+    },
+    "ProxyId": {
+      "description": "A proxy of the service's list (UUID).",
+      "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "ProxyUrl": {
+      "description": "Upstream proxy for all of the device's traffic:\n`http://`, `socks4://` or `socks5://`, with optional `user:password@`.",
+      "pattern": "^(http|socks4|socks5)://([^@/\\s]+@)?[^@/\\s:]+:[0-9]{1,5}$",
+      "type": "string"
+    },
+    "RecoveryConfig": {
+      "additionalProperties": false,
+      "description": "When the service starts a device again on its own (ADR 0046).",
+      "properties": {
+        "after_failure": {
+          "description": "A booted device whose virtual machine ended by a failure (a lost graphics card, a crash). Absent: on.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "when_frozen": {
+          "description": "A booted device that answers nothing for 60 seconds is ended and started again. Absent: off.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$id": "urn:luzarix:luz-config:1.4",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Device configuration file.",
+  "properties": {
+    "$schema": {
+      "description": "Path or URL of `config.schema.json`, for editors; ignored by `luzvm`.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "apps": {
+      "description": "1.4: optional apps of the image the device has (`clock`; the image's features `app_<name>`, ADR 0051). Absent: none.",
+      "items": {
+        "pattern": "^[a-z][a-z0-9_]{0,27}$",
+        "type": "string"
+      },
+      "maxItems": 16,
+      "type": "array"
+    },
+    "boot_properties": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Extra `androidboot.*` properties passed through bootconfig.",
+      "propertyNames": {
+        "pattern": "^androidboot\\.[A-Za-z0-9_.]+$"
+      },
+      "type": "object"
+    },
+    "cpu": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CpuConfig"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "devices": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OptionalDevices"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "disks": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DiskConfig"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "display": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DisplayConfig"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "gpu": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/GpuConfig"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "image": {
+      "$ref": "#/$defs/ImageRef"
+    },
+    "kernel": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/KernelConfig"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "layers": {
+      "description": "1.2: ids of the user's layers the device has, lowest first (ADR 0012, `lea/1` `layers.*`).",
+      "items": {
+        "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+        "type": "string"
+      },
+      "maxItems": 8,
+      "type": "array"
+    },
+    "luz_config": {
+      "description": "Format version `1.<minor>`.",
+      "pattern": "^1\\.(0|[1-9][0-9]*)$",
+      "type": "string"
+    },
+    "memory": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MemoryConfig"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "network": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/NetworkConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "1.1: the device's network; absent means Wi-Fi."
+    },
+    "power_mode": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PowerMode"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "profile": {
+      "$ref": "#/$defs/Profile"
+    },
+    "recovery": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RecoveryConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "1.4: what the service does when the device fails or freezes (ADR 0046)."
+    },
+    "root": {
+      "description": "1.4: `false` closes root for programs and people: `adb root` and `su` refuse (ADR 0030). A safety switch, not a\ndisguise: the image stays a debug build and says so. Absent: root is open.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "time_zone": {
+      "description": "1.4: IANA time zone (`Europe/Berlin`). Absent: that of the place the device goes online from (ADR 0053).",
+      "maxLength": 64,
+      "pattern": "^[A-Za-z]+(/[A-Za-z0-9_+-]+){0,2}$",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "wallpaper": {
+      "description": "1.1: one of the wallpaper variants the image offers (`docs/packs.md`); absent: a random one,\nchosen at creation and kept.",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "luz_config",
+    "profile",
+    "image"
+  ],
+  "title": "luz-config 1.4",
+  "type": "object"
+}

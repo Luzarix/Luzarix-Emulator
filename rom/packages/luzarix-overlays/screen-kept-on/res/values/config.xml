@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright 2026 The Luzarix Authors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<resources>
+    <!-- A short press of the power key does nothing (PhoneWindowManager SHORT_PRESS_POWER_NOTHING). -->
+    <integer name="config_shortPressOnPowerBehavior">0</integer>
+    <!-- No fade to black when the display is turned off anyway: the picture stays until it wakes. -->
+    <bool name="config_displayColorFadeDisabled">true</bool>
+    <!-- A phone laid on its face keeps its screen on. Android listens to the accelerometer for that all the time. -->
+    <bool name="config_flipToScreenOffEnabled">false</bool>
+</resources>

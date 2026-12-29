@@ -1,0 +1,27 @@
+---
+source: bins/luzctl/src/render_streams.rs
+expression: "out.join(\"\\n\\n---\\n\\n\")"
+---
+ID        DEVICE    STATE       SOURCE    CODEC  ENCODER                              FPS  KBIT/S  SOUND  FRAMES  LATENCY   URL
+3f2a9c1d  6f1c2a7e  live        textures  H.264  NVIDIA H.264 Encoder MFT (hardware)  30   4000    yes    358     18/31 ms  http://127.0.0.1:8889/phone/whip
+9b01      6f1c2a7e  connecting  -         -      -                                    30   4000    no     0       -         https://media.example/whip
+
+---
+
+ID  DEVICE  STATE  SOURCE  CODEC  ENCODER  FPS  KBIT/S  SOUND  FRAMES  LATENCY  URL
+
+---
+
+stream 9b01 connecting to https://media.example/whip
+
+---
+
+stream 3f2a9c1d live from textures as H.264, NVIDIA H.264 Encoder MFT (hardware), 30 fps, 4000 kbit/s, with sound
+
+---
+
+stream 3f2a9c1d live from textures as H.264, NVIDIA H.264 Encoder MFT (hardware), 30 fps, 4000 kbit/s, without sound: the WHIP server refused the sound track
+
+---
+
+stream 3f2a9c1d ended (stopped), 358 frames sent

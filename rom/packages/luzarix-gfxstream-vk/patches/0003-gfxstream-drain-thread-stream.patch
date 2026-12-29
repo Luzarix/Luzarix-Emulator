@@ -1,0 +1,24 @@
+diff -ruN a/src/gfxstream/guest/vulkan_enc/GfxStreamVulkanConnection.cpp b/src/gfxstream/guest/vulkan_enc/GfxStreamVulkanConnection.cpp
+--- a/src/gfxstream/guest/vulkan_enc/GfxStreamVulkanConnection.cpp	2026-12-19 10:16:17.661275600 +0200
++++ b/src/gfxstream/guest/vulkan_enc/GfxStreamVulkanConnection.cpp	2026-12-19 10:16:28.729026400 +0200
+@@ -95,6 +95,19 @@
+     }
+ }
+ 
+-GfxStreamVulkanConnection::~GfxStreamVulkanConnection() {}
++GfxStreamVulkanConnection::~GfxStreamVulkanConnection() {
++    // The stream of an exiting thread is destroyed right after its connections
++    // (GfxStreamConnectionManager). With the per-process sequence numbers of
++    // queue-submit-with-commands the host decodes the rings of a process strictly
++    // in seqno order, so an empty ring does not mean decoded: the host may still
++    // hold this thread's last packets until a lower seqno of another thread
++    // arrives, and destroying the ring drops them - a gap that stops every other
++    // thread of the process for good. A call with a reply returns only once the
++    // host has decoded everything this thread sent before it.
++    if (mVkEnc) {
++        uint32_t apiVersion = 0;
++        mVkEnc->vkEnumerateInstanceVersion(&apiVersion, true /* do lock */);
++    }
++}
+ 
+ void* GfxStreamVulkanConnection::getEncoder() { return mVkEnc.get(); }

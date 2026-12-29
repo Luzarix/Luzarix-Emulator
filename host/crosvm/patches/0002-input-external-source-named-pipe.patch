@@ -1,0 +1,141 @@
+diff --git a/src/sys/windows.rs b/src/sys/windows.rs
+index 75844fb..2116792 100644
+--- a/src/sys/windows.rs
++++ b/src/sys/windows.rs
+@@ -603,6 +603,103 @@ fn create_virtio_devices(
+     Ok(devs.into_iter().map(|(_, dev)| dev).collect())
+ }
+ 
++/// Event source of a virtio-input device fed by an external process (Luzarix host input).
++///
++/// The device worker waits on `ready`, an event the feeder thread signals when bytes arrive and that
++/// `read` resets, under the same lock, once the queue is empty: no wake-up is lost and an empty read
++/// returns 0 instead of an error. (A Windows pipe handle does not signal arriving data reliably, so
++/// the worker must not wait on one.)
++#[cfg(feature = "gpu")]
++struct ExternalInputSource {
++    queue: std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<u8>>>,
++    ready: Event,
++}
++
++#[cfg(feature = "gpu")]
++impl std::io::Read for ExternalInputSource {
++    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
++        let mut queue = self.queue.lock().expect("external input queue lock");
++        let count = buf.len().min(queue.len());
++        for (slot, byte) in buf.iter_mut().zip(queue.drain(..count)) {
++            *slot = byte;
++        }
++        if queue.is_empty() {
++            let _ = self.ready.reset();
++        }
++        Ok(count)
++    }
++}
++
++#[cfg(feature = "gpu")]
++impl std::io::Write for ExternalInputSource {
++    // Status events from the guest (LEDs) are not forwarded to the feeder.
++    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
++        Ok(buf.len())
++    }
++
++    fn flush(&mut self) -> std::io::Result<()> {
++        Ok(())
++    }
++}
++
++#[cfg(feature = "gpu")]
++impl AsRawDescriptor for ExternalInputSource {
++    fn as_raw_descriptor(&self) -> base::RawDescriptor {
++        self.ready.as_raw_descriptor()
++    }
++}
++
++/// Connects to the feeder's named pipe `path` as a client (reconnecting when the feeder restarts) and
++/// queues the `virtio_input_event` bytes for the device.
++#[cfg(feature = "gpu")]
++fn external_input_channel(path: &std::path::Path) -> DeviceResult<ExternalInputSource> {
++    use std::io::Read;
++    let queue = std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
++    let ready = Event::new().exit_context(Exit::InputDeviceNew, "failed to create the input event")?;
++    let source = ExternalInputSource {
++        queue: queue.clone(),
++        ready: ready
++            .try_clone()
++            .exit_context(Exit::InputDeviceNew, "failed to clone the input event")?,
++    };
++    let name = path.to_string_lossy().to_string();
++    std::thread::Builder::new()
++        .name("external_input".to_string())
++        .spawn(move || loop {
++            let mut pipe = match base::named_pipes::create_client_pipe(
++                &name,
++                &base::named_pipes::FramingMode::Byte,
++                &base::named_pipes::BlockingMode::Wait,
++                false,
++            ) {
++                Ok(pipe) => pipe,
++                Err(_) => {
++                    std::thread::sleep(std::time::Duration::from_millis(200));
++                    continue;
++                }
++            };
++            info!("external input source connected: {}", name);
++            let mut buffer = [0u8; 4096];
++            loop {
++                match Read::read(&mut pipe, &mut buffer) {
++                    Ok(0) | Err(_) => {
++                        warn!("external input source disconnected: {}", name);
++                        break;
++                    }
++                    Ok(count) => {
++                        queue
++                            .lock()
++                            .expect("external input queue lock")
++                            .extend(&buffer[..count]);
++                        let _ = ready.signal();
++                    }
++                }
++            }
++        })
++        .exit_context(Exit::InputDeviceNew, "failed to start the external input thread")?;
++    Ok(source)
++}
++
+ #[cfg(feature = "gpu")]
+ fn create_virtio_input_event_devices(
+     cfg: &Config,
+@@ -620,6 +717,32 @@ fn create_virtio_input_event_devices(
+             InputDeviceOption::SingleTouch { .. } => {
+                 unimplemented!("--single-touch is no longer supported. Use --multi-touch instead.");
+             }
++            InputDeviceOption::MultiTouch {
++                path,
++                width,
++                height,
++                name,
++            } if path.to_string_lossy().starts_with(r"\\.\pipe\") => {
++                let dev = virtio::input::new_multi_touch(
++                    devs.len() as u32 + 100,
++                    external_input_channel(path)?,
++                    width.unwrap_or(cfg.display_input_width.unwrap_or(DEFAULT_TOUCH_DEVICE_WIDTH)),
++                    height.unwrap_or(cfg.display_input_height.unwrap_or(DEFAULT_TOUCH_DEVICE_HEIGHT)),
++                    name.as_deref(),
++                    virtio::base_features(cfg.protection_type),
++                )
++                .exit_context(Exit::InputDeviceNew, "failed to set up input device")?;
++                devs.push(("multi_touch", VirtioDeviceStub { dev: Box::new(dev), jail: None }));
++            }
++            InputDeviceOption::Keyboard { path } if path.to_string_lossy().starts_with(r"\\.\pipe\") => {
++                let dev = virtio::input::new_keyboard(
++                    devs.len() as u32 + 100,
++                    external_input_channel(path)?,
++                    virtio::base_features(cfg.protection_type),
++                )
++                .exit_context(Exit::InputDeviceNew, "failed to set up input device")?;
++                devs.push(("keyboard", VirtioDeviceStub { dev: Box::new(dev), jail: None }));
++            }
+             InputDeviceOption::MultiTouch {
+                 width,
+                 height,

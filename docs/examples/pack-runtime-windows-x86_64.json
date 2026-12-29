@@ -1,0 +1,54 @@
+{
+  "$schema": "../pack.schema.json",
+  "luz_pack": "1.0",
+  "id": "runtime-windows-x86_64",
+  "kind": "runtime",
+  "version": "0.1.0",
+  "description": "Example: luzvm and luzctl for Windows x86_64.",
+  "platform": {
+    "os": "windows",
+    "arch": "x86_64"
+  },
+  "lvb": {
+    "major": 1,
+    "minor_min": 0,
+    "minor_max": 1
+  },
+  "files": [
+    {
+      "path": "bin/luzvm.exe",
+      "role": "luzvm",
+      "url": "https://downloads.luzarix.example/emulator/runtime-windows-x86_64/0.1.0/luzvm.exe",
+      "sha256": "0700ad7e40cc8d2092735566fb0a6e2f44b2d001822c60e34b08eaebe5449ac0",
+      "size_bytes": 8388608
+    },
+    {
+      "path": "bin/luzctl.exe",
+      "role": "luzctl",
+      "url": "https://downloads.luzarix.example/emulator/runtime-windows-x86_64/0.1.0/luzctl.exe",
+      "sha256": "6bdb3e8b93da08be3de160b3d360d98aef455ca84c5c2be7431f8e6df07d19fe",
+      "size_bytes": 3145728
+    },
+    {
+      "path": "THIRD-PARTY.txt",
+      "role": "license",
+      "url": "https://downloads.luzarix.example/emulator/runtime-windows-x86_64/0.1.0/THIRD-PARTY.txt",
+      "sha256": "b1e99324505bd32da0e1f85dcf5e19a09db0481e8a15f62c41eb320304a8e927",
+      "size_bytes": 131072
+    }
+  ],
+  "licenses": [
+    {
+      "spdx": "MIT OR Apache-2.0",
+      "components": [
+        "Rust crates (cargo-deny allow list)"
+      ]
+    },
+    {
+      "spdx": "BSD-3-Clause",
+      "components": [
+        "crosvm parts (if chosen at A1)"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright 2026 The Luzarix Authors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<resources>
+    <!-- LockPatternUtils.isLockScreenDisabled: no keyguard while the device has no secure lock. -->
+    <bool name="config_disableLockscreenByDefault">true</bool>
+</resources>

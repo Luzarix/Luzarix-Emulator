@@ -1,0 +1,663 @@
+From a150def9541e8a3cf2ffff4975dc2362a6ca1de1 Mon Sep 17 00:00:00 2001
+From: The Luzarix Authors <noreply@luzarix.invalid>
+Date: Fri, 25 Dec 2026 07:49:45 +0200
+Subject: [PATCH] Luzarix 0028: a stream of sound goes on after a restore
+
+A device saved while it played or recorded could not be restored: the state of the stream was in the snapshot, but the
+restored stream did not take it over, refused PREPARE, and the device ended. The guest's messages the device had taken
+from its queues and not answered were lost as well, and a guest waits for each of them.
+
+StreamInfo::restore takes the state over and gives a playing, stopped or prepared stream its worker again. The snapshot
+names the messages in work, and the restored device takes them from the descriptor table again, in their order. Without
+sound on the computer the messages are answered with an error; the guest is not lost for it.
+---
+ .../src/common_backend/async_funcs.rs         |  50 +++-
+ .../src/common_backend/mod.rs                 |  38 ++-
+ .../src/common_backend/stream_info.rs         |  29 +-
+ devices/device_virtio_snd/src/vhost_user.rs   | 256 +++++++++++++++---
+ devices/src/virtio/queue.rs                   |  11 +
+ devices/src/virtio/queue/split_queue.rs       |   5 +
+ 6 files changed, 332 insertions(+), 57 deletions(-)
+
+diff --git a/devices/device_virtio_snd/src/common_backend/async_funcs.rs b/devices/device_virtio_snd/src/common_backend/async_funcs.rs
+index 4d94830..86cec97 100644
+--- a/devices/device_virtio_snd/src/common_backend/async_funcs.rs
++++ b/devices/device_virtio_snd/src/common_backend/async_funcs.rs
+@@ -2,6 +2,8 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++use std::cell::RefCell;
++use std::collections::VecDeque;
+ use std::fmt;
+ use std::io;
+ use std::io::Read;
+@@ -604,6 +606,46 @@ async fn pcm_worker_loop(
+     }
+ }
+ 
++/// Luzarix: the messages of a PCM queue that were taken from it and are not answered yet, in their
++/// order. The guest waits for an answer to each of them, so a saved device names them and the
++/// restored one takes them again.
++#[derive(Default)]
++pub struct TakenMessages {
++    unanswered: RefCell<Vec<u16>>,
++    again: RefCell<VecDeque<u16>>,
++}
++
++impl TakenMessages {
++    fn next(&self, queue: &mut Queue) -> Option<DescriptorChain> {
++        let chain = loop {
++            let Some(index) = self.again.borrow_mut().pop_front() else {
++                break queue.pop()?;
++            };
++            if let Some(chain) = queue.take_again(index) {
++                break chain;
++            }
++        };
++        self.unanswered.borrow_mut().push(chain.index());
++        Some(chain)
++    }
++
++    fn answered(&self, index: u16) {
++        self.unanswered.borrow_mut().retain(|&taken| taken != index);
++    }
++
++    pub fn snapshot(&self) -> Vec<u16> {
++        let mut indexes = self.unanswered.borrow().clone();
++        indexes.extend(self.again.borrow().iter());
++        indexes
++    }
++
++    /// `indexes` as `snapshot()` gave them; none forgets everything.
++    pub fn restore(&self, indexes: Vec<u16>) {
++        self.unanswered.borrow_mut().clear();
++        *self.again.borrow_mut() = indexes.into();
++    }
++}
++
+ // Defer pcm message response to the pcm response worker
+ async fn defer_pcm_response_to_worker(
+     desc_chain: DescriptorChain,
+@@ -623,6 +665,7 @@ async fn defer_pcm_response_to_worker(
+ fn send_pcm_response(
+     mut desc_chain: DescriptorChain,
+     queue: &mut Queue,
++    taken: &TakenMessages,
+     status: virtio_snd_pcm_status,
+ ) -> Result<(), Error> {
+     let writer = &mut desc_chain.writer;
+@@ -633,6 +676,7 @@ fn send_pcm_response(
+             .consume_bytes(writer.available_bytes() - std::mem::size_of::<virtio_snd_pcm_status>());
+     }
+     writer.write_obj(status).map_err(Error::WriteResponse)?;
++    taken.answered(desc_chain.index());
+     queue.add_used(desc_chain);
+     queue.trigger_interrupt();
+     Ok(())
+@@ -654,6 +698,7 @@ async fn await_reset_signal(reset_signal_option: Option<&(AsyncRwLock<bool>, Con
+ pub async fn send_pcm_response_worker(
+     queue: Rc<AsyncRwLock<Queue>>,
+     recv: &mut mpsc::UnboundedReceiver<PcmResponse>,
++    taken: &TakenMessages,
+     reset_signal: Option<&(AsyncRwLock<bool>, Condvar)>,
+ ) -> Result<(), Error> {
+     let on_reset = await_reset_signal(reset_signal).fuse();
+@@ -669,7 +714,7 @@ pub async fn send_pcm_response_worker(
+         };
+ 
+         if let Some(r) = res {
+-            send_pcm_response(r.desc_chain, &mut *queue.lock().await, r.status)?;
++            send_pcm_response(r.desc_chain, &mut *queue.lock().await, taken, r.status)?;
+ 
+             // Resume pcm_worker
+             if let Some(done) = r.done {
+@@ -736,6 +781,7 @@ pub async fn handle_pcm_queue(
+     mut response_sender: mpsc::UnboundedSender<PcmResponse>,
+     queue: Rc<AsyncRwLock<Queue>>,
+     queue_event: &EventAsync,
++    taken: &TakenMessages,
+     card_index: usize,
+     reset_signal: Option<&(AsyncRwLock<bool>, Condvar)>,
+ ) -> Result<(), Error> {
+@@ -747,7 +793,7 @@ pub async fn handle_pcm_queue(
+         let next_async = async {
+             loop {
+                 // Check if there are more descriptors available.
+-                if let Some(chain) = queue.lock().await.pop() {
++                if let Some(chain) = taken.next(&mut *queue.lock().await) {
+                     return Ok(chain);
+                 }
+                 queue_event.next_val().await?;
+diff --git a/devices/device_virtio_snd/src/common_backend/mod.rs b/devices/device_virtio_snd/src/common_backend/mod.rs
+index dcbca68..25c104f 100644
+--- a/devices/device_virtio_snd/src/common_backend/mod.rs
++++ b/devices/device_virtio_snd/src/common_backend/mod.rs
+@@ -638,24 +638,11 @@ fn run_worker(
+         if let Some(states) = &streams_state {
+             let ex = Executor::new().expect("Failed to create an executor");
+             for (stream, state) in streams.iter().zip(states.iter()) {
+-                stream.lock().await.restore(state);
+-                if state.state == VIRTIO_SND_R_PCM_START || state.state == VIRTIO_SND_R_PCM_PREPARE
+-                {
+-                    stream
+-                        .lock()
+-                        .await
+-                        .prepare(&ex, &tx_send_clone, &rx_send_clone)
+-                        .await
+-                        .expect("failed to prepare PCM");
+-                }
+-                if state.state == VIRTIO_SND_R_PCM_START {
+-                    stream
+-                        .lock()
+-                        .await
+-                        .start()
+-                        .await
+-                        .expect("failed to start PCM");
+-                }
++                stream
++                    .lock()
++                    .await
++                    .restore(state, &ex, &tx_send_clone, &rx_send_clone)
++                    .await;
+             }
+         }
+         streams
+@@ -801,6 +788,8 @@ fn run_worker_once(
+ 
+     let reset_signal = (AsyncRwLock::new(false), Condvar::new());
+ 
++    // Luzarix: this device is not saved with messages in work; the vhost-user one is.
++    let (tx_taken, rx_taken) = (TakenMessages::default(), TakenMessages::default());
+     let f_host_ctrl = handle_ctrl_tube(streams, control_tube, Some(&reset_signal)).fuse();
+ 
+     let f_ctrl = handle_ctrl_queue(
+@@ -827,21 +816,25 @@ fn run_worker_once(
+         tx_send2,
+         tx_queue.clone(),
+         tx_queue_evt,
++        &tx_taken,
+         card_index,
+         Some(&reset_signal),
+     )
+     .fuse();
+-    let f_tx_response = send_pcm_response_worker(tx_queue, tx_recv, Some(&reset_signal)).fuse();
++    let f_tx_response =
++        send_pcm_response_worker(tx_queue, tx_recv, &tx_taken, Some(&reset_signal)).fuse();
+     let f_rx = handle_pcm_queue(
+         streams,
+         rx_send2,
+         rx_queue.clone(),
+         rx_queue_evt,
++        &rx_taken,
+         card_index,
+         Some(&reset_signal),
+     )
+     .fuse();
+-    let f_rx_response = send_pcm_response_worker(rx_queue, rx_recv, Some(&reset_signal)).fuse();
++    let f_rx_response =
++        send_pcm_response_worker(rx_queue, rx_recv, &rx_taken, Some(&reset_signal)).fuse();
+ 
+     pin_mut!(
+         f_host_ctrl,
+@@ -940,16 +933,17 @@ fn reset_streams(
+         notify_reset_signal(&reset_signal).await;
+     };
+ 
++    let taken = TakenMessages::default();
+     // Run these in a loop to ensure that they will survive until do_reset is finished
+     let f_tx_response = async {
+-        while send_pcm_response_worker(tx_queue.clone(), tx_recv, Some(&reset_signal))
++        while send_pcm_response_worker(tx_queue.clone(), tx_recv, &taken, Some(&reset_signal))
+             .await
+             .is_err()
+         {}
+     };
+ 
+     let f_rx_response = async {
+-        while send_pcm_response_worker(rx_queue.clone(), rx_recv, Some(&reset_signal))
++        while send_pcm_response_worker(rx_queue.clone(), rx_recv, &taken, Some(&reset_signal))
+             .await
+             .is_err()
+         {}
+diff --git a/devices/device_virtio_snd/src/common_backend/stream_info.rs b/devices/device_virtio_snd/src/common_backend/stream_info.rs
+index 35983b2..8ea990f 100644
+--- a/devices/device_virtio_snd/src/common_backend/stream_info.rs
++++ b/devices/device_virtio_snd/src/common_backend/stream_info.rs
+@@ -450,7 +450,17 @@ impl StreamInfo {
+         }
+     }
+ 
+-    pub fn restore(&mut self, state: &StreamInfoSnapshot) {
++    /// Luzarix: the state is taken over as well, and a stream that had a worker gets one again.
++    ///
++    /// A computer without sound now is no reason to lose the guest: without a worker its messages
++    /// are answered with an error, and it opens the stream again.
++    pub async fn restore(
++        &mut self,
++        state: &StreamInfoSnapshot,
++        ex: &Executor,
++        tx_send: &mpsc::UnboundedSender<PcmResponse>,
++        rx_send: &mpsc::UnboundedSender<PcmResponse>,
++    ) {
+         self.channels = state.channels;
+         self.format = state.format;
+         self.frame_rate = state.frame_rate;
+@@ -459,6 +469,23 @@ impl StreamInfo {
+         self.direction = state.direction;
+         self.effects.clone_from(&state.effects);
+         self.just_reset = state.just_reset;
++        if matches!(
++            state.state,
++            VIRTIO_SND_R_PCM_PREPARE | VIRTIO_SND_R_PCM_START | VIRTIO_SND_R_PCM_STOP
++        ) {
++            self.state = VIRTIO_SND_R_PCM_SET_PARAMS;
++            let mut result = self.prepare(ex, tx_send, rx_send).await;
++            if result.is_ok() && state.state == VIRTIO_SND_R_PCM_START {
++                result = self.start().await;
++            }
++            if let Err(e) = result {
++                error!(
++                    "[Card {}] a stream does not go on after a restore: {}",
++                    self.card_index, e
++                );
++            }
++        }
++        self.state = state.state;
+     }
+ }
+ 
+diff --git a/devices/device_virtio_snd/src/vhost_user.rs b/devices/device_virtio_snd/src/vhost_user.rs
+index 65075de..211df93 100644
+--- a/devices/device_virtio_snd/src/vhost_user.rs
++++ b/devices/device_virtio_snd/src/vhost_user.rs
+@@ -39,6 +39,7 @@ use zerocopy::IntoBytes;
+ use crate::common_backend::async_funcs::handle_ctrl_queue;
+ use crate::common_backend::async_funcs::handle_pcm_queue;
+ use crate::common_backend::async_funcs::send_pcm_response_worker;
++use crate::common_backend::async_funcs::TakenMessages;
+ use crate::common_backend::create_stream_info_builders;
+ use crate::common_backend::hardcoded_snd_data;
+ use crate::common_backend::hardcoded_virtio_snd_config;
+@@ -49,8 +50,6 @@ use crate::common_backend::Error;
+ use crate::common_backend::PcmResponse;
+ use crate::common_backend::SndData;
+ use crate::common_backend::MAX_QUEUE_NUM;
+-use crate::constants::VIRTIO_SND_R_PCM_PREPARE;
+-use crate::constants::VIRTIO_SND_R_PCM_START;
+ use crate::parameters::Parameters;
+ 
+ // Async workers:
+@@ -77,6 +76,8 @@ struct SndBackend {
+     // stops its queues and starts them again, and answers that came in between are not lost.
+     tx_recv: PcmResponses,
+     rx_recv: PcmResponses,
++    // Luzarix: of tx and rx, what the guest waits for.
++    taken: [Rc<TakenMessages>; 2],
+     // Appended to logs for when there are mutliple audio devices.
+     card_index: usize,
+     unmap_guest_memory_on_fork: bool,
+@@ -87,6 +88,7 @@ struct SndBackendSnapshot {
+     avail_features: u64,
+     stream_infos: Option<Vec<StreamInfoSnapshot>>,
+     snd_data: SndData,
++    taken: [Vec<u16>; 2],
+ }
+ 
+ impl SndBackend {
+@@ -145,6 +147,7 @@ impl SndBackend {
+             rx_send,
+             tx_recv: Rc::new(AsyncRwLock::new(tx_recv)),
+             rx_recv: Rc::new(AsyncRwLock::new(rx_recv)),
++            taken: Default::default(),
+             card_index,
+             unmap_guest_memory_on_fork,
+         })
+@@ -185,6 +188,9 @@ impl VhostUserDevice for SndBackend {
+         for worker in self.workers.iter_mut().filter_map(Option::take) {
+             let _ = self.ex.run_until(worker.queue_task.cancel());
+         }
++        for taken in &self.taken {
++            taken.restore(Vec::new());
++        }
+     }
+ 
+     fn start_queue(
+@@ -253,15 +259,25 @@ impl VhostUserDevice for SndBackend {
+                 };
+                 let streams = Rc::clone(&self.streams);
+                 let queue_pcm_queue = queue.clone();
++                let taken = self.taken[idx - PCM_RESPONSE_WORKER_IDX_OFFSET].clone();
++                let answered = taken.clone();
+                 let queue_task = self.ex.spawn_local(async move {
+-                    handle_pcm_queue(&streams, send, queue_pcm_queue, &kick_evt, card_index, None)
+-                        .await
++                    handle_pcm_queue(
++                        &streams,
++                        send,
++                        queue_pcm_queue,
++                        &kick_evt,
++                        &taken,
++                        card_index,
++                        None,
++                    )
++                    .await
+                 });
+ 
+                 let queue_response_queue = queue.clone();
+                 let response_queue_task = self.ex.spawn_local(async move {
+                     let mut recv = recv.lock().await;
+-                    send_pcm_response_worker(queue_response_queue, &mut recv, None).await
++                    send_pcm_response_worker(queue_response_queue, &mut recv, &answered, None).await
+                 });
+ 
+                 self.response_workers[idx - PCM_RESPONSE_WORKER_IDX_OFFSET] = Some(WorkerState {
+@@ -346,6 +362,7 @@ impl VhostUserDevice for SndBackend {
+             avail_features: self.avail_features,
+             stream_infos: stream_info_snaps,
+             snd_data: snd_data_ref.clone(),
++            taken: [self.taken[0].snapshot(), self.taken[1].snapshot()],
+         })
+         .with_context(|| {
+             format!(
+@@ -378,39 +395,27 @@ impl VhostUserDevice for SndBackend {
+             snd_data,
+         );
+ 
++        for (taken, indexes) in self.taken.iter().zip(deser.taken) {
++            taken.restore(indexes);
++        }
++
+         let ex_clone = self.ex.clone();
+         let streams_rc = self.streams.clone();
+         let tx_send_clone = self.tx_send.clone();
+         let rx_send_clone = self.rx_send.clone();
+ 
+-        let card_index = self.card_index;
+-        let restore_task =
+-            self.ex.spawn_local(async move {
+-                if let Some(stream_infos) = &deser.stream_infos {
+-                    for (stream, stream_info) in
+-                        streams_rc.lock().await.iter().zip(stream_infos.iter())
+-                    {
+-                        stream.lock().await.restore(stream_info);
+-                        if stream_info.state == VIRTIO_SND_R_PCM_START
+-                            || stream_info.state == VIRTIO_SND_R_PCM_PREPARE
+-                        {
+-                            stream
+-                                .lock()
+-                                .await
+-                                .prepare(&ex_clone, &tx_send_clone, &rx_send_clone)
+-                                .await
+-                                .unwrap_or_else(|_| {
+-                                    panic!("[Card {card_index}] failed to prepare PCM")
+-                                });
+-                        }
+-                        if stream_info.state == VIRTIO_SND_R_PCM_START {
+-                            stream.lock().await.start().await.unwrap_or_else(|_| {
+-                                panic!("[Card {card_index}] failed to start PCM")
+-                            });
+-                        }
+-                    }
++        let restore_task = self.ex.spawn_local(async move {
++            if let Some(stream_infos) = &deser.stream_infos {
++                for (stream, stream_info) in streams_rc.lock().await.iter().zip(stream_infos.iter())
++                {
++                    stream
++                        .lock()
++                        .await
++                        .restore(stream_info, &ex_clone, &tx_send_clone, &rx_send_clone)
++                        .await;
+                 }
+-            });
++            }
++        });
+         self.ex
+             .run_until(restore_task)
+             .unwrap_or_else(|_| panic!("[Card {}] failed to restore streams", self.card_index));
+@@ -425,12 +430,20 @@ impl VhostUserDevice for SndBackend {
+ 
+ #[cfg(test)]
+ mod tests {
++    use std::time::Duration;
++
+     use base::Event;
+     use devices::virtio::Interrupt;
+     use devices::virtio::QueueConfig;
+     use vm_memory::GuestAddress;
+ 
+     use super::*;
++    use crate::common_backend::stream_info::SetParams;
++    use crate::constants::VIRTIO_SND_D_OUTPUT;
++    use crate::constants::VIRTIO_SND_R_PCM_PREPARE;
++    use crate::constants::VIRTIO_SND_R_PCM_SET_PARAMS;
++    use crate::constants::VIRTIO_SND_R_PCM_START;
++    use crate::constants::VIRTIO_SND_R_PCM_STOP;
+ 
+     /// Luzarix: a device that is saved while it runs goes on afterwards.
+     #[test]
+@@ -460,4 +473,183 @@ mod tests {
+             backend.snapshot().unwrap();
+         }
+     }
++
++    const PERIOD: u32 = 1920; // 10 ms of 48 kHz, two channels of 16 bits
++    const TX: usize = 2;
++    const DESC: u64 = 0x1000;
++    const AVAIL: u64 = 0x2000;
++    const USED: u64 = 0x3000;
++
++    fn null_backend(ex: &Executor) -> SndBackend {
++        SndBackend::new(
++            ex,
++            Parameters::default(),
++            #[cfg(windows)]
++            None,
++            0,
++        )
++        .unwrap()
++    }
++
++    /// Writes `count` messages of the first stream, a period each, as the guest does.
++    fn play(mem: &GuestMemory, count: u16) {
++        for message in 0..count {
++            let data = 0x10000 + u64::from(message) * 0x1000;
++            let first = message * 3;
++            // Address, length, flags (1: another one follows, 2: for the device to write), next.
++            for (index, address, len, flags, next) in [
++                (first, data, 4u32, 1u16, first + 1),
++                (first + 1, data + 0x100, PERIOD, 1, first + 2),
++                (first + 2, data + 0xf00, 8, 2, 0),
++            ] {
++                let at = GuestAddress(DESC + u64::from(index) * 16);
++                mem.write_obj_at_addr(address, at).unwrap();
++                mem.write_obj_at_addr(len, at.unchecked_add(8)).unwrap();
++                mem.write_obj_at_addr(flags, at.unchecked_add(12)).unwrap();
++                mem.write_obj_at_addr(next, at.unchecked_add(14)).unwrap();
++            }
++            mem.write_obj_at_addr(first, GuestAddress(AVAIL + 4 + u64::from(message) * 2))
++                .unwrap();
++        }
++        mem.write_obj_at_addr(count, GuestAddress(AVAIL + 2))
++            .unwrap();
++    }
++
++    fn answered(mem: &GuestMemory) -> u16 {
++        mem.read_obj_from_addr(GuestAddress(USED + 2)).unwrap()
++    }
++
++    fn run_for(ex: &Executor, time: Duration) {
++        ex.run_until(async { cros_async::TimerAsync::sleep(ex, time).await.unwrap() })
++            .unwrap();
++    }
++
++    /// Luzarix: a device that is saved while it plays answers after it what it played meanwhile.
++    #[test]
++    fn a_playing_stream_goes_on_after_a_save() {
++        let ex = Executor::new().unwrap();
++        let mem = GuestMemory::new(&[(GuestAddress(0), 0x40000)]).unwrap();
++        let mut backend = null_backend(&ex);
++        let queue = with_messages(&ex, &mem, &mut backend, 4);
++        let start = async { backend.streams.lock().await[0].lock().await.start().await };
++        ex.run_until(start).unwrap().unwrap();
++        // The guest stands still, the stream plays on.
++        run_for(&ex, Duration::from_millis(300));
++        assert_eq!(answered(&mem), 0);
++        backend.snapshot().unwrap();
++        backend.start_queue(TX, queue, mem.clone()).unwrap();
++        run_for(&ex, Duration::from_millis(50));
++        assert_eq!(answered(&mem), 4);
++        backend.stop_queue(TX).unwrap();
++    }
++
++    /// Opens the first stream, gives it `count` messages that are not answered, and stops the queue.
++    fn with_messages(
++        ex: &Executor,
++        mem: &GuestMemory,
++        backend: &mut SndBackend,
++        count: u16,
++    ) -> Queue {
++        let streams = backend.streams.clone();
++        let (tx, rx) = (backend.tx_send.clone(), backend.rx_send.clone());
++        let opened = async {
++            let streams = streams.lock().await;
++            let mut stream = streams[0].lock().await;
++            let params = SetParams {
++                channels: 2,
++                format: audio_streams::SampleFormat::S16LE,
++                frame_rate: 48000,
++                buffer_bytes: PERIOD as usize * usize::from(count),
++                period_bytes: PERIOD as usize,
++                dir: VIRTIO_SND_D_OUTPUT,
++            };
++            stream.set_params(params).await.unwrap();
++            stream.prepare(ex, &tx, &rx).await.unwrap();
++        };
++        ex.run_until(opened).unwrap();
++        let mut queue = QueueConfig::new(64, 0);
++        queue.set_desc_table(GuestAddress(DESC));
++        queue.set_avail_ring(GuestAddress(AVAIL));
++        queue.set_used_ring(GuestAddress(USED));
++        queue.set_ready(true);
++        let queue = queue
++            .activate(mem, Event::new().unwrap(), Interrupt::new_for_test())
++            .unwrap();
++        play(mem, count);
++        backend.start_queue(TX, queue, mem.clone()).unwrap();
++        // The stream is not started: its worker has the messages and answers none of them.
++        run_for(ex, Duration::from_millis(50));
++        let queue = backend.stop_queue(TX).unwrap();
++        assert_eq!(queue.next_avail_to_process(), count);
++        assert_eq!(answered(mem), 0);
++        queue
++    }
++
++    /// Saves a device whose guest has `count` messages in work with a stream in `state`, and
++    /// gives the one restored from it.
++    fn saved_and_restored(ex: &Executor, mem: &GuestMemory, count: u16, state: u32) -> SndBackend {
++        let mut before = null_backend(ex);
++        let queue = with_messages(ex, mem, &mut before, count);
++        let streams = before.streams.clone();
++        let set = async { streams.lock().await[0].lock().await.state = state };
++        ex.run_until(set).unwrap();
++        let saved = before.snapshot().unwrap();
++        // As in life: the process ends, and nobody waits for the messages.
++        std::mem::forget(before);
++
++        let mut after = null_backend(ex);
++        after.restore(saved).unwrap();
++        after.start_queue(TX, queue, mem.clone()).unwrap();
++        after
++    }
++
++    fn state_of(backend: &SndBackend) -> u32 {
++        let streams = backend.streams.lock().now_or_never().unwrap();
++        let state = streams[0].lock().now_or_never().unwrap().state;
++        state
++    }
++
++    /// Luzarix: Android waits for an answer to every period it gave away.
++    #[test]
++    fn a_playing_stream_goes_on_after_a_restore() {
++        let ex = Executor::new().unwrap();
++        let mem = GuestMemory::new(&[(GuestAddress(0), 0x40000)]).unwrap();
++        let mut after = saved_and_restored(&ex, &mem, 4, VIRTIO_SND_R_PCM_START);
++        assert_eq!(state_of(&after), VIRTIO_SND_R_PCM_START);
++        run_for(&ex, Duration::from_millis(500));
++        assert_eq!(answered(&mem), 4);
++        assert!(after.taken[0].snapshot().is_empty());
++        after.stop_queue(TX).unwrap();
++    }
++
++    /// Luzarix: a stream that waits keeps its messages, also over a second save.
++    #[test]
++    fn a_stopped_stream_keeps_its_messages() {
++        let ex = Executor::new().unwrap();
++        for state in [VIRTIO_SND_R_PCM_PREPARE, VIRTIO_SND_R_PCM_STOP] {
++            let mem = GuestMemory::new(&[(GuestAddress(0), 0x40000)]).unwrap();
++            let mut after = saved_and_restored(&ex, &mem, 4, state);
++            assert_eq!(state_of(&after), state);
++            run_for(&ex, Duration::from_millis(100));
++            assert_eq!(answered(&mem), 0);
++            assert_eq!(after.taken[0].snapshot(), [0, 3, 6, 9]);
++            let start = async { after.streams.lock().await[0].lock().await.start().await };
++            ex.run_until(start).unwrap().unwrap();
++            run_for(&ex, Duration::from_millis(500));
++            assert_eq!(answered(&mem), 4);
++            after.stop_queue(TX).unwrap();
++        }
++    }
++
++    /// Luzarix: a stream whose parameters are set can be prepared after a restore.
++    #[test]
++    fn a_stream_without_a_worker_keeps_its_state() {
++        let ex = Executor::new().unwrap();
++        let mem = GuestMemory::new(&[(GuestAddress(0), 0x40000)]).unwrap();
++        let after = saved_and_restored(&ex, &mem, 1, VIRTIO_SND_R_PCM_SET_PARAMS);
++        assert_eq!(state_of(&after), VIRTIO_SND_R_PCM_SET_PARAMS);
++        // Its message has nobody to play it, and the guest is told so.
++        run_for(&ex, Duration::from_millis(50));
++        assert_eq!(answered(&mem), 1);
++    }
+ }
+diff --git a/devices/src/virtio/queue.rs b/devices/src/virtio/queue.rs
+index b6e4999..2c2aa94 100644
+--- a/devices/src/virtio/queue.rs
++++ b/devices/src/virtio/queue.rs
+@@ -450,6 +450,17 @@ impl Queue {
+         self.peek().map(PeekedDescriptorChain::pop)
+     }
+ 
++    /// Luzarix: a descriptor chain that was removed from the queue before the device was saved, and
++    /// not answered: the guest still waits for it. `index` is its `DescriptorChain::index()`.
++    /// `None` when it is not a valid chain, and for a packed queue, whose chains are not kept by
++    /// their index.
++    pub fn take_again(&mut self, index: u16) -> Option<DescriptorChain> {
++        match self {
++            Queue::SplitVirtQueue(q) => q.chain_at(index),
++            Queue::PackedVirtQueue(_) => None,
++        }
++    }
++
+     /// try to pop DescriptorChain and collect until writable descriptors' total length
+     /// bigger than request_length. If no enough descriptors, return None.
+     pub fn try_pop_length(&mut self, request_length: usize) -> Option<Vec<DescriptorChain>> {
+diff --git a/devices/src/virtio/queue/split_queue.rs b/devices/src/virtio/queue/split_queue.rs
+index 42cfc3d..1c6111b 100644
+--- a/devices/src/virtio/queue/split_queue.rs
++++ b/devices/src/virtio/queue/split_queue.rs
+@@ -332,6 +332,11 @@ impl SplitQueue {
+         // SAFETY: `ring_ptr` is a valid `*const u16` within `avail_ring_vslice`.
+         let descriptor_index: u16 = unsafe { std::ptr::read_volatile(ring_ptr) };
+ 
++        self.chain_at(descriptor_index)
++    }
++
++    /// The descriptor chain that begins at `descriptor_index`.
++    pub(super) fn chain_at(&self, descriptor_index: u16) -> Option<DescriptorChain> {
+         let chain = SplitDescriptorChain::new(self.desc_table, self.size, descriptor_index);
+         DescriptorChain::new(chain, &self.mem, descriptor_index)
+             .map_err(|e| {
+-- 
+2.54.0.windows.1
+

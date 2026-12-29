@@ -1,0 +1,343 @@
+From 8fcf3280d9200add235eda16cb68d25f31b9a3a2 Mon Sep 17 00:00:00 2001
+From: The Luzarix Authors <noreply@luzarix.invalid>
+Date: Tue, 1 Dec 2026 04:18:29 +0200
+Subject: [PATCH] Luzarix 0007: goldfish battery on Windows, state from the
+ host over a named pipe
+
+The battery is wired into the Windows x86_64 build (arch::sys::windows::add_goldfish_battery);
+LUZ_BATTERY_PIPE names a pipe of key=value lines the device reads for the life of the VM (status,
+capacity, voltage, current, temperature, charge counters, charger limits, cycle count). TEMP,
+VOLTAGE_MAX, CURRENT_MAX, CURRENT_AVG and CYCLE_COUNT read real values instead of 0. A closed control
+tube no longer keeps the monitor spinning.
+---
+ arch/src/lib.rs         |   1 -
+ arch/src/sys.rs         |   2 +
+ arch/src/sys/windows.rs |  75 +++++++++++++++++++++++++++
+ devices/src/bat.rs      | 111 ++++++++++++++++++++++++++++++++++++++--
+ x86_64/src/lib.rs       |  17 +++++-
+ 5 files changed, 198 insertions(+), 8 deletions(-)
+ create mode 100644 arch/src/sys/windows.rs
+
+diff --git a/arch/src/lib.rs b/arch/src/lib.rs
+index 7da739f..be3b68b 100644
+--- a/arch/src/lib.rs
++++ b/arch/src/lib.rs
+@@ -851,7 +851,6 @@ pub enum DeviceRegistrationError {
+     /// Failed to initialize proxy device for jailed device.
+     #[error("failed to create proxy device: {0}")]
+     ProxyDeviceCreation(devices::ProxyError),
+-    #[cfg(any(target_os = "android", target_os = "linux"))]
+     /// Failed to register battery device.
+     #[error("failed to register battery device to VM: {0}")]
+     RegisterBattery(devices::BatteryError),
+diff --git a/arch/src/sys.rs b/arch/src/sys.rs
+index 28aae1b..dd79595 100644
+--- a/arch/src/sys.rs
++++ b/arch/src/sys.rs
+@@ -5,5 +5,7 @@
+ cfg_if::cfg_if! {
+     if #[cfg(any(target_os = "android", target_os = "linux"))] {
+         pub mod linux;
++    } else if #[cfg(windows)] {
++        pub mod windows;
+     }
+ }
+diff --git a/arch/src/sys/windows.rs b/arch/src/sys/windows.rs
+new file mode 100644
+index 0000000..8ef469a
+--- /dev/null
++++ b/arch/src/sys/windows.rs
+@@ -0,0 +1,75 @@
++// Copyright 2026 The Luzarix Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++//! Luzarix: platform devices of the Windows build.
++
++use std::sync::Arc;
++
++use acpi_tables::aml::Aml;
++use base::Tube;
++use devices::Bus;
++use devices::IrqChip;
++use devices::IrqEventSource;
++use resources::AllocOptions;
++use resources::SystemAllocator;
++use sync::Mutex;
++
++use crate::DeviceRegistrationError;
++
++/// Adds the goldfish battery (no sandbox on Windows) and returns its control tube and MMIO base.
++///
++/// Its state comes from the host over a named pipe when `devices::bat::SOURCE_ENV` names one.
++pub fn add_goldfish_battery(
++    amls: &mut Vec<u8>,
++    mmio_bus: &Bus,
++    irq_chip: &dyn IrqChip,
++    irq_num: u32,
++    resources: &mut SystemAllocator,
++) -> Result<(Tube, u64), DeviceRegistrationError> {
++    let alloc = resources.get_anon_alloc();
++    let mmio_base = resources
++        .allocate_mmio(
++            devices::bat::GOLDFISHBAT_MMIO_LEN,
++            alloc,
++            "GoldfishBattery".to_string(),
++            AllocOptions::new().align(devices::bat::GOLDFISHBAT_MMIO_LEN),
++        )
++        .map_err(DeviceRegistrationError::AllocateIoResource)?;
++
++    let (control_tube, response_tube) =
++        Tube::pair().map_err(DeviceRegistrationError::CreateTube)?;
++
++    let irq_evt = devices::IrqLevelEvent::new().map_err(DeviceRegistrationError::EventCreate)?;
++
++    let goldfish_bat = devices::GoldfishBattery::new(
++        mmio_base,
++        irq_num,
++        irq_evt
++            .try_clone()
++            .map_err(DeviceRegistrationError::EventClone)?,
++        response_tube,
++        None,
++        None,
++    )
++    .map_err(DeviceRegistrationError::RegisterBattery)?;
++    goldfish_bat.to_aml_bytes(amls);
++
++    irq_chip
++        .register_level_irq_event(
++            irq_num,
++            &irq_evt,
++            IrqEventSource::from_device(&goldfish_bat),
++        )
++        .map_err(DeviceRegistrationError::RegisterIrqfd)?;
++
++    mmio_bus
++        .insert(
++            Arc::new(Mutex::new(goldfish_bat)),
++            mmio_base,
++            devices::bat::GOLDFISHBAT_MMIO_LEN,
++        )
++        .map_err(DeviceRegistrationError::MmioInsert)?;
++
++    Ok((control_tube, mmio_base))
++}
+diff --git a/devices/src/bat.rs b/devices/src/bat.rs
+index e5ea3c2..660c6e4 100644
+--- a/devices/src/bat.rs
++++ b/devices/src/bat.rs
+@@ -45,8 +45,12 @@ use crate::Suspendable;
+ #[sorted]
+ #[derive(Error, Debug)]
+ pub enum BatteryError {
++    #[error("failed to clone the battery interrupt: {0}")]
++    CloneEvent(base::Error),
+     #[error("Non 32-bit mmio address space")]
+     Non32BitMmioAddress,
++    #[error("failed to start the battery source reader: {0}")]
++    SpawnSource(std::io::Error),
+ }
+ 
+ type Result<T> = std::result::Result<T, BatteryError>;
+@@ -54,6 +58,12 @@ type Result<T> = std::result::Result<T, BatteryError>;
+ /// the GoldFish Battery MMIO length.
+ pub const GOLDFISHBAT_MMIO_LEN: u64 = 0x1000;
+ 
++/// Luzarix: names the named pipe the host runtime serves the battery state on. Each line is
++/// `key=value` pairs: `ac`, `status`, `health`, `present`, `capacity`, `voltage` (µV), `temp`
++/// (tenths of °C), `current` and `current_avg` (µA, negative while discharging), `charge_counter`
++/// and `charge_full` (µAh), `voltage_max`, `current_max`, `cycle_count`.
++pub const SOURCE_ENV: &str = "LUZ_BATTERY_PIPE";
++
+ /// Configuration of fake battery status information.
+ #[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq, Eq, Copy)]
+ pub enum BatConfig {
+@@ -87,6 +97,17 @@ struct GoldfishBatteryState {
+     charge_full: u32,
+     // bat_config is used for goldfish battery to report fake battery to the guest.
+     bat_config: BatConfig,
++    // Luzarix: registers the host runtime fills (they read 0 otherwise).
++    #[serde(default)]
++    temp: u32,
++    #[serde(default)]
++    voltage_max: u32,
++    #[serde(default)]
++    current_max: u32,
++    #[serde(default)]
++    current_avg: u32,
++    #[serde(default)]
++    cycle_count: u32,
+ }
+ 
+ macro_rules! create_battery_func {
+@@ -137,6 +158,50 @@ impl GoldfishBatteryState {
+ 
+     create_battery_func!(set_bat_config, bat_config, BatConfig, BATTERY_INT_MASK);
+ 
++    create_battery_func!(set_temp, temp, u32, BATTERY_STATUS_CHANGED);
++
++    create_battery_func!(set_voltage_max, voltage_max, u32, BATTERY_STATUS_CHANGED);
++
++    create_battery_func!(set_current_max, current_max, u32, BATTERY_STATUS_CHANGED);
++
++    create_battery_func!(set_current_avg, current_avg, u32, BATTERY_STATUS_CHANGED);
++
++    create_battery_func!(set_cycle_count, cycle_count, u32, BATTERY_STATUS_CHANGED);
++
++    /// Luzarix: applies one line of the host source (see `SOURCE_ENV`); true when the guest
++    /// should be told.
++    fn apply_source_line(&mut self, line: &str) -> bool {
++        let mut inject_irq = false;
++        for pair in line.split_whitespace() {
++            let Some((key, value)) = pair.split_once('=') else {
++                continue;
++            };
++            let Ok(value) = value.parse::<i64>() else {
++                continue;
++            };
++            // Negative values (discharge current) reach the guest as two's complement.
++            let value = value as i32 as u32;
++            inject_irq |= match key {
++                "ac" => self.set_ac_online(value),
++                "status" => self.set_status(value),
++                "health" => self.set_health(value),
++                "present" => self.set_present(value),
++                "capacity" => self.set_capacity(std::cmp::min(value, 100)),
++                "voltage" => self.set_voltage(value),
++                "temp" => self.set_temp(value),
++                "current" => self.set_current(value),
++                "current_avg" => self.set_current_avg(value),
++                "charge_counter" => self.set_charge_counter(value),
++                "charge_full" => self.set_charge_full(value),
++                "voltage_max" => self.set_voltage_max(value),
++                "current_max" => self.set_current_max(value),
++                "cycle_count" => self.set_cycle_count(value),
++                _ => false,
++            };
++        }
++        inject_irq
++    }
++
+     fn update_from_power_data(&mut self, data: power_monitor::PowerData) -> bool {
+         // Each set_* function called below returns true when interrupt bits
+         // (*_STATUS_CHANGED) changed.
+@@ -293,7 +358,10 @@ fn command_monitor(
+                     let req = match tube.recv() {
+                         Ok(req) => req,
+                         Err(e) => {
++                            // Luzarix: a closed control tube stays readable; stop waiting on it
++                            // so the monitor keeps serving interrupts without spinning.
+                             error!("failed to receive request: {}", e);
++                            let _ = wait_ctx.delete(tube.get_read_notifier());
+                             continue;
+                         }
+                     };
+@@ -377,6 +445,25 @@ fn command_monitor(
+     }
+ }
+ 
++/// Luzarix: reads the host source (`SOURCE_ENV`) for the life of the VM; reconnects when the host
++/// side restarts.
++fn source_reader(path: String, state: Arc<Mutex<GoldfishBatteryState>>, irq_evt: IrqLevelEvent) {
++    use std::io::BufRead;
++    loop {
++        if let Ok(file) = std::fs::File::open(&path) {
++            for line in std::io::BufReader::new(file).lines() {
++                let Ok(line) = line else {
++                    break;
++                };
++                if state.lock().apply_source_line(&line) {
++                    let _ = irq_evt.trigger();
++                }
++            }
++        }
++        std::thread::sleep(Duration::from_millis(500));
++    }
++}
++
+ impl GoldfishBattery {
+     /// The interval in milli seconds between DBus requests to powerd.  This is used to rate-limit
+     /// requests to avoid overwhelming the power daemon.
+@@ -414,8 +501,22 @@ impl GoldfishBattery {
+             charge_counter: 0,
+             charge_full: 0,
+             bat_config: BatConfig::Real,
++            temp: 0,
++            voltage_max: 0,
++            current_max: 0,
++            current_avg: 0,
++            cycle_count: 0,
+         }));
+ 
++        if let Ok(path) = std::env::var(SOURCE_ENV) {
++            let source_state = state.clone();
++            let source_irq = irq_evt.try_clone().map_err(BatteryError::CloneEvent)?;
++            std::thread::Builder::new()
++                .name("goldfish_battery_source".to_owned())
++                .spawn(move || source_reader(path, source_state, source_irq))
++                .map_err(BatteryError::SpawnSource)?;
++        }
++
+         Ok(GoldfishBattery {
+             state,
+             mmio_base: mmio_base as u32,
+@@ -618,14 +719,14 @@ impl BusDevice for GoldfishBattery {
+                 std::cmp::min(max_capacity, self.state.lock().capacity)
+             }
+             BATTERY_VOLTAGE => self.state.lock().voltage,
+-            BATTERY_TEMP => 0,
++            BATTERY_TEMP => self.state.lock().temp,
+             BATTERY_CHARGE_COUNTER => self.state.lock().charge_counter,
+-            BATTERY_VOLTAGE_MAX => 0,
+-            BATTERY_CURRENT_MAX => 0,
++            BATTERY_VOLTAGE_MAX => self.state.lock().voltage_max,
++            BATTERY_CURRENT_MAX => self.state.lock().current_max,
+             BATTERY_CURRENT_NOW => self.state.lock().current,
+-            BATTERY_CURRENT_AVG => 0,
++            BATTERY_CURRENT_AVG => self.state.lock().current_avg,
+             BATTERY_CHARGE_FULL_UAH => self.state.lock().charge_full,
+-            BATTERY_CYCLE_COUNT => 0,
++            BATTERY_CYCLE_COUNT => self.state.lock().cycle_count,
+             _ => {
+                 warn!("{}: unsupported read address {}", self.debug_label(), info);
+                 return;
+diff --git a/x86_64/src/lib.rs b/x86_64/src/lib.rs
+index 491ff24..17815fc 100644
+--- a/x86_64/src/lib.rs
++++ b/x86_64/src/lib.rs
+@@ -2199,7 +2199,7 @@ impl X8664arch {
+         irq_chip: &dyn IrqChip,
+         sci_irq: u32,
+         battery: (Option<BatteryType>, Option<Minijail>),
+-        #[cfg_attr(windows, allow(unused_variables))] mmio_bus: &Bus,
++        mmio_bus: &Bus,
+         max_bus: u8,
+         resume_notify_devices: &mut Vec<Arc<Mutex<dyn BusResumeDevice>>>,
+         #[cfg(feature = "swap")] swap_controller: &mut Option<swap::SwapController>,
+@@ -2232,8 +2232,21 @@ impl X8664arch {
+                         control_tube,
+                     })
+                 }
++                // Luzarix: the goldfish battery on Windows, its state from the host runtime.
+                 #[cfg(windows)]
+-                _ => None,
++                BatteryType::Goldfish => {
++                    let irq_num = resources.allocate_irq().ok_or(Error::CreateBatDevices(
++                        arch::DeviceRegistrationError::AllocateIrq,
++                    ))?;
++                    let (control_tube, _mmio_base) = arch::sys::windows::add_goldfish_battery(
++                        &mut amls, mmio_bus, irq_chip, irq_num, resources,
++                    )
++                    .map_err(Error::CreateBatDevices)?;
++                    Some(BatControl {
++                        type_: BatteryType::Goldfish,
++                        control_tube,
++                    })
++                }
+             }
+         } else {
+             None
+-- 
+2.54.0.windows.1
+

@@ -1,0 +1,130 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+# luzvm workspace: one crate per subsystem.
+# Layers, bottom to top: platform → hypervisor, memory → bus, storage → devices, services, media → board → control → api
+# → service → bins.
+# Dependencies only go down; `ci/check_layers.py` enforces it.
+
+[workspace]
+resolver = "3"
+members = ["crates/*/*", "bins/*", "benches"]
+# Own workspace: fuzzing needs the nightly toolchain and sanitizer flags.
+exclude = ["fuzz"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+rust-version = "1.100"
+publish = false
+
+# Exact versions are pinned by Cargo.lock (checks run with --locked).
+[workspace.dependencies]
+criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
+# `luzctl`: Ctrl-C cancels a transfer and waits for its answer.
+ctrlc = "3.5.2"
+# A system image packed in `gz` (ADR 0047); `zip` brings the same crate.
+flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
+getrandom = "0.4.3"
+insta = { version = "1.49.0", features = ["json"] }
+lzma-rs = "0.3.0"
+luz-api = { path = "crates/api/luz-api" }
+luz-api-client = { path = "crates/api/luz-api-client" }
+luz-config = { path = "crates/board/luz-config" }
+luz-control = { path = "crates/control/luz-control" }
+luz-diag = { path = "crates/platform/luz-diag" }
+luz-frames = { path = "crates/media/luz-frames" }
+luz-library = { path = "crates/service/luz-library" }
+luz-images = { path = "crates/service/luz-images" }
+luz-layers = { path = "crates/service/luz-layers" }
+luz-platform = { path = "crates/platform/luz-platform" }
+luz-runner = { path = "crates/service/luz-runner" }
+luz-server = { path = "crates/service/luz-server" }
+luz-camera = { path = "crates/media/luz-camera" }
+luz-sound = { path = "crates/media/luz-sound" }
+luz-stream = { path = "crates/media/luz-stream" }
+luz-video = { path = "crates/media/luz-video" }
+# Sound in the screen streams (ADR 0043): Opus without a C compiler.
+opus-pure = "0.2.6"
+# Finds thousands of known secrets in the logs of a bundle.
+memchr = "2.8.3"
+# What a diagnostic bundle must not show (ADR 0045).
+regex = { version = "1.13.2", default-features = false, features = ["perf", "std", "unicode-case", "unicode-perl"] }
+roxmltree = "0.21.2"
+schemars = "1.2.3"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.3"
+tar = { version = "0.4.46", default-features = false }
+str0m = { version = "0.26.0", default-features = false, features = ["rust-crypto"] }
+ureq = { version = "3.5.2", default-features = false }
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Ole", "Win32_System_RemoteDesktop", "Win32_System_Threading", "Win32_System_Variant", "Win32_Security", "Wdk_Foundation", "Wdk_Graphics_Direct3D"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Hypervisor", "Win32_System_IO", "Win32_System_Memory", "Win32_System_Performance", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_Threading", "Win32_System_Time"] }
+luz-hypervisor-whp = { path = "crates/hypervisor/luz-hypervisor-whp" }
+luz-probe = { path = "crates/control/luz-probe" }
+# The device runtime (ADR 0027).
+luz-agent = { path = "crates/services/luz-agent" }
+luz-device = { path = "crates/service/luz-device" }
+luz-snapshot = { path = "crates/memory/luz-snapshot" }
+luz-graphics = { path = "crates/services/luz-graphics" }
+luz-hal-host = { path = "crates/services/luz-hal-host" }
+luz-links = { path = "crates/services/luz-links" }
+luz-signals = { path = "crates/services/luz-signals" }
+luz-time = { path = "crates/services/luz-time" }
+# luz-device: name-based partition GUIDs (UUID v5) and the GPT checksums of the OS disk.
+crc32fast = "1.5.6"
+sha1 = "0.11.0"
+# Downloads of runtime packs and images (ADR 0028).
+ed25519-dalek = { version = "3.0.0", default-features = false }
+luz-fetch = { path = "crates/service/luz-fetch" }
+minisign-verify = "0.3.2"
+ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
+# The API over the network (ADR 0031): WebSocket frames, TLS, the service's own certificate, comparison of tokens.
+rcgen = { version = "0.14.10", default-features = false, features = ["aws_lc_rs", "pem"] }
+rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std"] }
+subtle = "2.6.1"
+tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+unused_qualifications = "warn"
+
+[workspace.lints.clippy]
+# Every unsafe block carries a `// SAFETY:` comment.
+undocumented_unsafe_blocks = "deny"
+# About 60 lines per function at most (threshold in clippy.toml).
+too_many_lines = "warn"
+# Guest input must never panic the VM.
+unwrap_used = "warn"
+dbg_macro = "deny"
+todo = "warn"
+print_stderr = "warn"
+
+# Lines in backtraces are enough: with everything a debugger can use, the build folder grew by gigabytes a day and
+# linking took most of the time of a build.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# Encodes sound while it plays: without optimisation it is slower than that on a busy computer.
+[profile.dev.package.opus-pure]
+opt-level = 3
+debug = false
+
+# Unpacks and checks the image of a release (865 MB of zstd): minutes without optimisation, seconds with it.
+[profile.dev.package.ruzstd]
+opt-level = 3
+debug = false
+
+[profile.dev.package.sha2]
+opt-level = 3
+debug = false
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+debug = "line-tables-only"

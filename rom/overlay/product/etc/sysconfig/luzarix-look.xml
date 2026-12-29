@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright 2026 The Luzarix Authors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Each app of the set has its own colour: the apps carry their icon in many colours, one start page for each, and all of
+     them come in green. This says which of the start pages is on. The home screen (luzarix-look) names the same ones. -->
+<config>
+    <component-override package="org.fossify.messages">
+        <component class=".activities.SplashActivity.Green" enabled="false" />
+        <component class=".activities.SplashActivity.Blue" enabled="true" />
+    </component-override>
+    <component-override package="org.fossify.gallery">
+        <component class=".activities.SplashActivity.Green" enabled="false" />
+        <component class=".activities.SplashActivity.Purple" enabled="true" />
+    </component-override>
+    <component-override package="org.fossify.filemanager">
+        <component class=".activities.SplashActivity.Green" enabled="false" />
+        <component class=".activities.SplashActivity.Amber" enabled="true" />
+    </component-override>
+    <component-override package="org.fossify.clock">
+        <component class=".activities.SplashActivity.Green" enabled="false" />
+        <component class=".activities.SplashActivity.Indigo" enabled="true" />
+    </component-override>
+    <component-override package="org.fossify.calendar">
+        <component class=".activities.SplashActivity.Green" enabled="false" />
+        <component class=".activities.SplashActivity.Red" enabled="true" />
+    </component-override>
+    <component-override package="org.fossify.math">
+        <component class=".activities.SplashActivity.Green" enabled="false" />
+        <component class=".activities.SplashActivity.Blue_grey" enabled="true" />
+    </component-override>
+    <component-override package="org.fossify.contacts">
+        <component class=".activities.SplashActivity.Green" enabled="false" />
+        <component class=".activities.SplashActivity.Teal" enabled="true" />
+    </component-override>
+    <component-override package="org.fossify.notes">
+        <component class=".activities.SplashActivity.Green" enabled="false" />
+        <component class=".activities.SplashActivity.Orange" enabled="true" />
+    </component-override>
+    <component-override package="org.fossify.musicplayer">
+        <component class=".activities.SplashActivity.Green" enabled="false" />
+        <component class=".activities.SplashActivity.Pink" enabled="true" />
+    </component-override>
+    <component-override package="org.fossify.voicerecorder">
+        <component class=".activities.SplashActivity.Green" enabled="false" />
+        <component class=".activities.SplashActivity.Deep_orange" enabled="true" />
+    </component-override>
+    <!-- Android's own file picker stays for the apps that ask for a file; one "Files" is enough among the icons. -->
+    <component-override package="com.android.documentsui">
+        <component class=".LauncherActivity" enabled="false" />
+    </component-override>
+</config>

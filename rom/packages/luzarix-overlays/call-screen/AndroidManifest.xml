@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright 2026 The Luzarix Authors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- The screen of a call. Telecom opens it in the system's phone app (`default-apps`) by the class name of Android's own app;
+     without this a call comes in and nothing shows it. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.luzarix.overlay.callscreen">
+    <application android:hasCode="false" />
+    <overlay
+        android:targetPackage="com.android.server.telecom.resources"
+        android:targetName="TelecomLibCustomization"
+        android:isStatic="true"
+        android:priority="10" />
+</manifest>

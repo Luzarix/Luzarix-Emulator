@@ -1,0 +1,47 @@
+[
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 1, "method": "session.hello", "params": {
+    "client": "luzctl/0.1.0", "versions": ["1.9"], "events": ["layer.add_progress", "layer.added"] } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 1, "result": {
+    "version": "1.9", "server": "luzd/0.1.0", "client": "luzctl",
+    "methods": ["session.hello", "layers.list", "layers.check", "layers.build", "layers.build_cancel"],
+    "events": ["layer.add_progress", "layer.added"] } } },
+
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 2, "method": "layers.check",
+    "params": { "path": "C:\\Users\\user\\Documents\\my-image" } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 2, "result": {
+    "name": "My image",
+    "problems": [
+      { "line": 6, "member": "apps[0].file",
+        "message": "apps/notes.apk: the app's native code is for arm64-v8a; the image needs x86_64" },
+      { "line": 13, "member": "properties.ro.product.model",
+        "message": "`ro.product.model` describes the image or the board and stays as it is" }
+    ],
+    "warnings": [],
+    "apps": [], "files": 2, "removed": ["/product/app/Calendar"], "scripts": ["scripts/first-start.sh"],
+    "setup": ["properties", "scripts"], "size_bytes": 1840 } } },
+
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 3, "method": "layers.build",
+    "params": { "path": "C:\\Users\\user\\Documents\\my-image", "image": "android-17-x86_64-luz" } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "method": "layer.add_progress", "params": {
+    "path": "C:\\Users\\user\\Documents\\my-image", "stage": "read", "percent": 40 } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "method": "layer.add_progress", "params": {
+    "path": "C:\\Users\\user\\Documents\\my-image", "stage": "build", "percent": 100 } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "method": "layer.added", "params": {
+    "id": "my-image", "name": "My image", "kind": "files", "arch": "x86_64", "api_level": 37,
+    "partitions": ["product"], "packages": ["org.example.notes"], "added_permissions": 0,
+    "source": { "name": "my-image" }, "size_bytes": 6291456, "devices": 0, "added_at_ms": 1798020000000,
+    "recipe": { "image": "android-17-x86_64-luz", "removed": ["/product/app/Calendar"], "setup": ["properties", "scripts"] } } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 3, "result": {
+    "id": "my-image", "name": "My image", "kind": "files", "arch": "x86_64", "api_level": 37,
+    "partitions": ["product"], "packages": ["org.example.notes"], "added_permissions": 0,
+    "source": { "name": "my-image" }, "size_bytes": 6291456, "devices": 0, "added_at_ms": 1798020000000,
+    "recipe": { "image": "android-17-x86_64-luz", "removed": ["/product/app/Calendar"], "setup": ["properties", "scripts"] } } } },
+
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 4, "method": "layers.build",
+    "params": { "path": "C:\\Users\\user\\Documents\\my-image", "name": "My image, second try" } } },
+  { "from": "client", "message": { "jsonrpc": "2.0", "id": 5, "method": "layers.build_cancel",
+    "params": { "path": "C:\\Users\\user\\Documents\\my-image" } } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 5, "result": {} } },
+  { "from": "server", "message": { "jsonrpc": "2.0", "id": 4, "error": {
+    "code": -32012, "message": "the build was cancelled", "data": { "kind": "cancelled", "retryable": false } } } }
+]

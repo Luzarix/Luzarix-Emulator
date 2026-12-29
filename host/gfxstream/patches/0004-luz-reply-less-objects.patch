@@ -1,0 +1,365 @@
+diff --git a/host/virtgpu_gfxstream_protocol.h b/host/virtgpu_gfxstream_protocol.h
+index e0af453..0efd49f 100644
+--- a/host/virtgpu_gfxstream_protocol.h
++++ b/host/virtgpu_gfxstream_protocol.h
+@@ -134,8 +134,16 @@ struct vulkanCapset {
+     // The host decodes vkResetFencesAsyncGOOGLE, vkResetCommandPoolAsyncGOOGLE,
+     // vkResetDescriptorPoolAsyncGOOGLE, and vkResetEventAsyncGOOGLE (reply-less resets).
+     uint32_t hasAsyncResets;
++    // Luzarix: bits of LUZARIX_VK_CAP_*; the host decodes the commands of every bit it sets.
++    uint32_t luzarixFeatures;
+ };
+ 
++// vkAcquireImageANDROIDAsyncLUZARIX: image acquisition without a reply.
++#define LUZARIX_VK_CAP_ASYNC_ACQUIRE_IMAGE (1u << 0)
++// vkReserveBufferIdsLUZARIX + vkCreateBufferAsyncLUZARIX: buffers created without a reply, on handles
++// the host reserved for the device beforehand.
++#define LUZARIX_VK_CAP_ASYNC_CREATE_BUFFER (1u << 1)
++
+ struct glesCapset {
+     uint32_t protocolVersion;
+     // ASG Ring Parameters
+diff --git a/host/virtio_gpu_frontend.cpp b/host/virtio_gpu_frontend.cpp
+index 9dd5f9f..b32ab10 100644
+--- a/host/virtio_gpu_frontend.cpp
++++ b/host/virtio_gpu_frontend.cpp
+@@ -711,6 +711,9 @@ void VirtioGpuFrontend::fillCaps(uint32_t set, void* caps) {
+             // when snapshots are enabled.
+             if (!mFeatures.VulkanSnapshots.enabled()) {
+                 capset->hasAsyncResets = 1;
++                // Luzarix: reply-less acquisition and buffer creation, not snapshot-recorded either.
++                capset->luzarixFeatures =
++                    LUZARIX_VK_CAP_ASYNC_ACQUIRE_IMAGE | LUZARIX_VK_CAP_ASYNC_CREATE_BUFFER;
+             }
+ 
+             break;
+diff --git a/host/vulkan/cereal/common/goldfish_vk_marshaling.cpp b/host/vulkan/cereal/common/goldfish_vk_marshaling.cpp
+index 617b4c2..51715be 100644
+--- a/host/vulkan/cereal/common/goldfish_vk_marshaling.cpp
++++ b/host/vulkan/cereal/common/goldfish_vk_marshaling.cpp
+@@ -9948,6 +9948,12 @@ const char* api_opcode_to_string(const uint32_t opcode) {
+             return "OP_vkGetBlobGOOGLE";
+         case OP_vkGetSemaphoreGOOGLE:
+             return "OP_vkGetSemaphoreGOOGLE";
++        case OP_vkAcquireImageANDROIDAsyncLUZARIX:
++            return "OP_vkAcquireImageANDROIDAsyncLUZARIX";
++        case OP_vkReserveBufferIdsLUZARIX:
++            return "OP_vkReserveBufferIdsLUZARIX";
++        case OP_vkCreateBufferAsyncLUZARIX:
++            return "OP_vkCreateBufferAsyncLUZARIX";
+         case OP_vkResetEventAsyncGOOGLE:
+             return "OP_vkResetEventAsyncGOOGLE";
+         case OP_vkCollectDescriptorPoolIdsGOOGLE:
+diff --git a/host/vulkan/cereal/common/goldfish_vk_marshaling.h b/host/vulkan/cereal/common/goldfish_vk_marshaling.h
+index 69d8794..162af83 100644
+--- a/host/vulkan/cereal/common/goldfish_vk_marshaling.h
++++ b/host/vulkan/cereal/common/goldfish_vk_marshaling.h
+@@ -2901,6 +2901,10 @@ void marshal_VkDebugMetadataGOOGLE(VulkanStream* vkStream, VkStructureType rootT
+ #define OP_vkResetCommandPoolAsyncGOOGLE 283932813
+ #define OP_vkResetDescriptorPoolAsyncGOOGLE 251966118
+ #define OP_vkResetEventAsyncGOOGLE 211041550
++// Luzarix commands (host/gfxstream patch 0004; vulkanCapset::luzarixFeatures).
++#define OP_vkAcquireImageANDROIDAsyncLUZARIX 299990001
++#define OP_vkReserveBufferIdsLUZARIX 299990002
++#define OP_vkCreateBufferAsyncLUZARIX 299990003
+ #endif
+ #ifdef VK_EXT_border_color_swizzle
+ void marshal_VkPhysicalDeviceBorderColorSwizzleFeaturesEXT(
+diff --git a/host/vulkan/vk_decoder.cpp b/host/vulkan/vk_decoder.cpp
+index 40f60be..69345f1 100644
+--- a/host/vulkan/vk_decoder.cpp
++++ b/host/vulkan/vk_decoder.cpp
+@@ -19653,6 +19653,118 @@ size_t VkDecoder::Impl::decode(void* buf, size_t len, IOStream* ioStream,
+                     seqnoPtr->fetch_add(1, std::memory_order_seq_cst);
+                 break;
+             }
++            case OP_vkAcquireImageANDROIDAsyncLUZARIX: {
++                // Luzarix: vkAcquireImageANDROID without a reply (the guest has already waited for the
++                // native fence; the host only signals the semaphore and the fence).
++                GFXSTREAM_TRACE_EVENT(GFXSTREAM_TRACE_DECODER_CATEGORY,
++                                      "VkDecoder vkAcquireImageANDROIDAsyncLUZARIX");
++                VkDevice device;
++                VkImage image;
++                int nativeFenceFd;
++                VkSemaphore semaphore;
++                VkFence fence;
++                device = readStreamHandle<VkDevice>(readStreamPtrPtr);
++                auto vk = dispatch_VkDevice(Boxed<VkDevice>(device));
++                image = unbox_VkImage(
++                    Boxed<VkImage>::fromRaw(readStreamVal<uint64_t>(readStreamPtrPtr)));
++                readStreamBytes(readStreamPtrPtr, &nativeFenceFd, sizeof(int));
++                semaphore = unbox_VkSemaphore(
++                    Boxed<VkSemaphore>::fromRaw(readStreamVal<uint64_t>(readStreamPtrPtr)));
++                fence = unbox_VkFence(
++                    Boxed<VkFence>::fromRaw(readStreamVal<uint64_t>(readStreamPtrPtr)));
++                if (m_logCalls) {
++                    GFXSTREAM_INFO(
++                        "stream %p: call vkAcquireImageANDROIDAsyncLUZARIX 0x%llx 0x%llx 0x%llx "
++                        "0x%llx ",
++                        ioStream, (unsigned long long)device, (unsigned long long)image,
++                        (unsigned long long)semaphore, (unsigned long long)fence);
++                }
++                if (CC_LIKELY(vk)) {
++                    m_state->on_vkAcquireImageANDROIDAsyncLUZARIX(&m_pool, snapshotApiCallHandle,
++                                                                  device, image, nativeFenceFd,
++                                                                  semaphore, fence);
++                }
++                vkStream->unsetHandleMapping();
++                vkReadStream->clearPool();
++                if (m_queueSubmitWithCommandsEnabled)
++                    seqnoPtr->fetch_add(1, std::memory_order_seq_cst);
++                break;
++            }
++            case OP_vkReserveBufferIdsLUZARIX: {
++                // Luzarix: boxed VkBuffer handles reserved for the device; the guest creates buffers
++                // on them with vkCreateBufferAsyncLUZARIX. Reply: the count, then the ids.
++                GFXSTREAM_TRACE_EVENT(GFXSTREAM_TRACE_DECODER_CATEGORY,
++                                      "VkDecoder vkReserveBufferIdsLUZARIX");
++                VkDevice device;
++                uint32_t idCount;
++                uint64_t* pIds;
++                device = readStreamHandle<VkDevice>(readStreamPtrPtr);
++                auto vk = dispatch_VkDevice(Boxed<VkDevice>(device));
++                readStreamBytes(readStreamPtrPtr, &idCount, sizeof(uint32_t));
++                idCount = std::min<uint32_t>(idCount, 256);
++                vkReadStream->alloc((void**)&pIds, (idCount + 1) * sizeof(uint64_t));
++                if (m_logCalls) {
++                    GFXSTREAM_INFO("stream %p: call vkReserveBufferIdsLUZARIX 0x%llx %u ", ioStream,
++                                   (unsigned long long)device, idCount);
++                }
++                uint32_t reservedCount = 0;
++                if (CC_LIKELY(vk)) {
++                    reservedCount = m_state->on_vkReserveBufferIdsLUZARIX(
++                        &m_pool, snapshotApiCallHandle, device, idCount, pIds);
++                }
++                vkStream->unsetHandleMapping();
++                vkStream->write(&reservedCount, sizeof(uint32_t));
++                if (reservedCount) {
++                    vkStream->write(pIds, reservedCount * sizeof(uint64_t));
++                }
++                vkStream->commitWrite();
++                vkReadStream->clearPool();
++                if (m_queueSubmitWithCommandsEnabled)
++                    seqnoPtr->fetch_add(1, std::memory_order_seq_cst);
++                break;
++            }
++            case OP_vkCreateBufferAsyncLUZARIX: {
++                // Luzarix: vkCreateBuffer without a reply, on an id of vkReserveBufferIdsLUZARIX.
++                GFXSTREAM_TRACE_EVENT(GFXSTREAM_TRACE_DECODER_CATEGORY,
++                                      "VkDecoder vkCreateBufferAsyncLUZARIX");
++                VkDevice device;
++                const VkBufferCreateInfo* pCreateInfo;
++                const VkAllocationCallbacks* pAllocator;
++                uint64_t bufferId;
++                device = readStreamHandle<VkDevice>(readStreamPtrPtr);
++                auto vk = dispatch_VkDevice(Boxed<VkDevice>(device));
++                vkReadStream->alloc((void**)&pCreateInfo, sizeof(const VkBufferCreateInfo));
++                reservedunmarshal_VkBufferCreateInfo(vkReadStream, VK_STRUCTURE_TYPE_MAX_ENUM,
++                                                     (VkBufferCreateInfo*)(pCreateInfo),
++                                                     readStreamPtrPtr);
++                pAllocator =
++                    (VkAllocationCallbacks*)(uintptr_t)getBe64WithStreamPtr(readStreamPtrPtr);
++                if (pAllocator) {
++                    vkReadStream->alloc((void**)&pAllocator, sizeof(const VkAllocationCallbacks));
++                    reservedunmarshal_VkAllocationCallbacks(
++                        vkReadStream, VK_STRUCTURE_TYPE_MAX_ENUM,
++                        (VkAllocationCallbacks*)(pAllocator), readStreamPtrPtr);
++                }
++                readStreamBytes(readStreamPtrPtr, &bufferId, sizeof(uint64_t));
++                if (pCreateInfo) {
++                    transform_tohost_VkBufferCreateInfo(m_state,
++                                                        (VkBufferCreateInfo*)(pCreateInfo));
++                }
++                if (m_logCalls) {
++                    GFXSTREAM_INFO("stream %p: call vkCreateBufferAsyncLUZARIX 0x%llx 0x%llx 0x%llx ",
++                                   ioStream, (unsigned long long)device,
++                                   (unsigned long long)pCreateInfo, (unsigned long long)bufferId);
++                }
++                if (CC_LIKELY(vk)) {
++                    m_state->on_vkCreateBufferAsyncLUZARIX(&m_pool, snapshotApiCallHandle, device,
++                                                           pCreateInfo, pAllocator, bufferId);
++                }
++                vkStream->unsetHandleMapping();
++                vkReadStream->clearPool();
++                if (m_queueSubmitWithCommandsEnabled)
++                    seqnoPtr->fetch_add(1, std::memory_order_seq_cst);
++                break;
++            }
+             case OP_vkResetEventAsyncGOOGLE: {
+                 GFXSTREAM_TRACE_EVENT(GFXSTREAM_TRACE_DECODER_CATEGORY,
+                                       "VkDecoder vkResetEventAsyncGOOGLE");
+diff --git a/host/vulkan/vk_decoder_global_state.cpp b/host/vulkan/vk_decoder_global_state.cpp
+index 0b1de36..d612621 100644
+--- a/host/vulkan/vk_decoder_global_state.cpp
++++ b/host/vulkan/vk_decoder_global_state.cpp
+@@ -4047,6 +4047,10 @@ class VkDecoderGlobalState::Impl {
+         }
+ 
+         GFXSTREAM_INFO("Destroyed VkDevice:%p", device);
++        for (Boxed<VkBuffer> reserved : deviceInfo.reservedBuffers) {
++            delete_VkBuffer(reserved);
++        }
++        deviceInfo.reservedBuffers.clear();
+         delete_VkDevice(deviceInfo.boxed);
+     }
+ 
+@@ -4077,7 +4081,8 @@ class VkDecoderGlobalState::Impl {
+ 
+     VkResult on_vkCreateBuffer(gfxstream::base::BumpPool* pool, VkSnapshotApiCallHandle,
+                                Boxed<VkDevice> boxed_device, const VkBufferCreateInfo* pCreateInfo,
+-                               const VkAllocationCallbacks*, VkBuffer* pBuffer) {
++                               const VkAllocationCallbacks*, VkBuffer* pBuffer,
++                               Boxed<VkBuffer> reservedBoxed = Boxed<VkBuffer>()) {
+         auto device = unbox_VkDevice(boxed_device);
+         auto vk = dispatch_VkDevice(boxed_device);
+         VkBufferCreateInfo localCreateInfo;
+@@ -4123,7 +4128,13 @@ class VkDecoderGlobalState::Impl {
+             bufInfo.device = device;
+             bufInfo.usage = pCreateInfo->usage;
+             bufInfo.size = pCreateInfo->size;
+-            bufInfo.boxed = new_boxed_non_dispatchable_VkBuffer(*pBuffer);
++            if (reservedBoxed) {
++                // Luzarix: the guest already holds this handle (vkCreateBufferAsyncLUZARIX).
++                set_boxed_non_dispatchable_VkBuffer(reservedBoxed, *pBuffer);
++                bufInfo.boxed = reservedBoxed;
++            } else {
++                bufInfo.boxed = new_boxed_non_dispatchable_VkBuffer(*pBuffer);
++            }
+             *pBuffer = bufInfo.boxed.value();
+         }
+ 
+@@ -12693,6 +12704,54 @@ class VkDecoderGlobalState::Impl {
+         }
+     }
+ 
++    // Luzarix: boxed VkBuffer handles with no buffer behind them yet, kept per device; the guest
++    // takes one for every vkCreateBufferAsyncLUZARIX.
++    uint32_t on_vkReserveBufferIdsLUZARIX(gfxstream::base::BumpPool*, VkSnapshotApiCallHandle,
++                                          Boxed<VkDevice> boxed_device, uint32_t idCount,
++                                          uint64_t* pIds) {
++        auto device = unbox_VkDevice(boxed_device);
++        std::lock_guard<std::mutex> lock(mMutex);
++        auto* deviceInfo = gfxstream::base::find(mDeviceInfo, device);
++        if (!deviceInfo) return 0;
++        for (uint32_t i = 0; i < idCount; ++i) {
++            Boxed<VkBuffer> boxed = new_boxed_non_dispatchable_VkBuffer(VK_NULL_HANDLE);
++            deviceInfo->reservedBuffers.insert(boxed);
++            pIds[i] = boxed.toRaw();
++        }
++        return idCount;
++    }
++
++    void on_vkCreateBufferAsyncLUZARIX(gfxstream::base::BumpPool* pool,
++                                       VkSnapshotApiCallHandle apiCallHandle,
++                                       Boxed<VkDevice> boxed_device,
++                                       const VkBufferCreateInfo* pCreateInfo,
++                                       const VkAllocationCallbacks*, uint64_t bufferId) {
++        auto device = unbox_VkDevice(boxed_device);
++        const Boxed<VkBuffer> reserved = Boxed<VkBuffer>::fromRaw(bufferId);
++        {
++            std::lock_guard<std::mutex> lock(mMutex);
++            auto* deviceInfo = gfxstream::base::find(mDeviceInfo, device);
++            if (!deviceInfo || !deviceInfo->reservedBuffers.erase(reserved)) {
++                GFXSTREAM_ERROR("vkCreateBufferAsyncLUZARIX: 0x%llx is not reserved for VkDevice:%p",
++                                (unsigned long long)bufferId, device);
++                return;
++            }
++        }
++        VkBuffer buffer = VK_NULL_HANDLE;
++        VkResult result = on_vkCreateBuffer(pool, apiCallHandle, boxed_device, pCreateInfo,
++                                            nullptr, &buffer, reserved);
++        if (result != VK_SUCCESS) {
++            // The guest holds the id as a buffer; it stays without a buffer behind it until the
++            // guest destroys it.
++            GFXSTREAM_ERROR("vkCreateBufferAsyncLUZARIX failed: %s (%d), VkDevice:%p",
++                            string_VkResult(result), result, device);
++            if (result == VK_ERROR_DEVICE_LOST) {
++                markDeviceLost(device);
++                on_DeviceLost();
++            }
++        }
++    }
++
+     void on_vkCollectDescriptorPoolIdsGOOGLE(gfxstream::base::BumpPool* pool, VkSnapshotApiCallHandle,
+                                              Boxed<VkDevice> device, VkDescriptorPool descriptorPool,
+                                              uint32_t* pPoolIdCount, uint64_t* pPoolIds) {
+@@ -16792,6 +16851,40 @@ void VkDecoderGlobalState::on_vkResetDescriptorPoolAsyncGOOGLE(
+     }
+ }
+ 
++// Luzarix (vulkanCapset::luzarixFeatures): the guest does not wait for these.
++void VkDecoderGlobalState::on_vkAcquireImageANDROIDAsyncLUZARIX(
++    gfxstream::base::BumpPool* pool, VkSnapshotApiCallHandle apiCallHandle, VkDevice device,
++    VkImage image, int nativeFenceFd, VkSemaphore semaphore, VkFence fence) {
++    VkResult result = mImpl->on_vkAcquireImageANDROID(pool, apiCallHandle, Boxed<VkDevice>(device),
++                                                      image, nativeFenceFd, semaphore, fence);
++    if (result != VK_SUCCESS) {
++        GFXSTREAM_ERROR("vkAcquireImageANDROIDAsyncLUZARIX failed: %s (%d), device=%p, image=%p",
++                        string_VkResult(result), result, device, image);
++        if (result == VK_ERROR_DEVICE_LOST) {
++            mImpl->markDeviceLost(unbox_VkDevice(Boxed<VkDevice>(device)));
++            mImpl->on_DeviceLost();
++        }
++    }
++}
++
++uint32_t VkDecoderGlobalState::on_vkReserveBufferIdsLUZARIX(gfxstream::base::BumpPool* pool,
++                                                            VkSnapshotApiCallHandle apiCallHandle,
++                                                            VkDevice device, uint32_t idCount,
++                                                            uint64_t* pIds) {
++    return mImpl->on_vkReserveBufferIdsLUZARIX(pool, apiCallHandle, Boxed<VkDevice>(device), idCount,
++                                               pIds);
++}
++
++void VkDecoderGlobalState::on_vkCreateBufferAsyncLUZARIX(gfxstream::base::BumpPool* pool,
++                                                         VkSnapshotApiCallHandle apiCallHandle,
++                                                         VkDevice device,
++                                                         const VkBufferCreateInfo* pCreateInfo,
++                                                         const VkAllocationCallbacks* pAllocator,
++                                                         uint64_t bufferId) {
++    mImpl->on_vkCreateBufferAsyncLUZARIX(pool, apiCallHandle, Boxed<VkDevice>(device), pCreateInfo,
++                                         pAllocator, bufferId);
++}
++
+ void VkDecoderGlobalState::on_vkResetEventAsyncGOOGLE(gfxstream::base::BumpPool* pool,
+                                                       VkSnapshotApiCallHandle apiCallHandle,
+                                                       VkDevice device, VkEvent event) {
+diff --git a/host/vulkan/vk_decoder_global_state.h b/host/vulkan/vk_decoder_global_state.h
+index 2769958..5567afb 100644
+--- a/host/vulkan/vk_decoder_global_state.h
++++ b/host/vulkan/vk_decoder_global_state.h
+@@ -980,6 +980,20 @@ class VkDecoderGlobalState {
+                                              VkSnapshotApiCallHandle apiCallHandle, VkDevice device,
+                                              VkDescriptorPool descriptorPool,
+                                              VkDescriptorPoolResetFlags flags);
++    // Luzarix (vulkanCapset::luzarixFeatures): reply-less acquisition; buffer ids reserved for a
++    // device (returns how many were written to pIds) and buffers created on them without a reply.
++    void on_vkAcquireImageANDROIDAsyncLUZARIX(gfxstream::base::BumpPool* pool,
++                                              VkSnapshotApiCallHandle apiCallHandle,
++                                              VkDevice device, VkImage image, int nativeFenceFd,
++                                              VkSemaphore semaphore, VkFence fence);
++    uint32_t on_vkReserveBufferIdsLUZARIX(gfxstream::base::BumpPool* pool,
++                                          VkSnapshotApiCallHandle apiCallHandle, VkDevice device,
++                                          uint32_t idCount, uint64_t* pIds);
++    void on_vkCreateBufferAsyncLUZARIX(gfxstream::base::BumpPool* pool,
++                                       VkSnapshotApiCallHandle apiCallHandle, VkDevice device,
++                                       const VkBufferCreateInfo* pCreateInfo,
++                                       const VkAllocationCallbacks* pAllocator,
++                                       uint64_t bufferId);
+     void on_vkResetEventAsyncGOOGLE(gfxstream::base::BumpPool* pool,
+                                     VkSnapshotApiCallHandle apiCallHandle, VkDevice device,
+                                     VkEvent event);
+diff --git a/host/vulkan/vk_decoder_internal_structs.h b/host/vulkan/vk_decoder_internal_structs.h
+index 9b4ef06..b43e11c 100644
+--- a/host/vulkan/vk_decoder_internal_structs.h
++++ b/host/vulkan/vk_decoder_internal_structs.h
+@@ -317,6 +317,9 @@ struct DeviceInfo {
+     uint32_t maxImageDimension2D = 0;  // Physical device limit cached for efficient validation
+     // Host-mapped allocations tracked for emulated-coherent cache maintenance.
+     std::unordered_set<VkDeviceMemory> emulatedCoherentMemories;
++    // Luzarix: boxed VkBuffer handles reserved for the guest (vkReserveBufferIdsLUZARIX) and not yet
++    // used by vkCreateBufferAsyncLUZARIX; freed with the device.
++    std::unordered_set<Boxed<VkBuffer>> reservedBuffers;
+ 
+     bool needEmulatedDecompression(VkFormat format) {
+         return (emulateTextureEtc2 && isEtc2(format)) ||

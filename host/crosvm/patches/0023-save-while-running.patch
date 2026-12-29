@@ -1,0 +1,159 @@
+From dbd36ac142c7daadba249a868fc2f6a83afb7321 Mon Sep 17 00:00:00 2001
+From: The Luzarix Authors <noreply@luzarix.invalid>
+Date: Thu, 24 Dec 2026 07:54:47 +0200
+Subject: [PATCH] Luzarix 0023: a running guest is saved and goes on (Windows)
+
+A snapshot copies the disk while the guest stands still. crosvm opened a writable disk for itself alone;
+now other programs may read it, and still nobody else may write.
+The sound device starts its queues again after they were stopped. It could not, and the guest ended with it.
+---
+ devices/device_virtio_snd/Cargo.toml        |  3 +
+ devices/device_virtio_snd/src/vhost_user.rs | 61 +++++++++++++++++----
+ disk/src/sys/windows.rs                     |  4 +-
+ 3 files changed, 56 insertions(+), 12 deletions(-)
+
+diff --git a/devices/device_virtio_snd/Cargo.toml b/devices/device_virtio_snd/Cargo.toml
+index f1b4502..1191e4d 100644
+--- a/devices/device_virtio_snd/Cargo.toml
++++ b/devices/device_virtio_snd/Cargo.toml
+@@ -40,6 +40,9 @@ vm_memory = { workspace = true }
+ vmm_vhost = { workspace = true }
+ zerocopy = { version = "0.8.13", features = ["derive"] }
+ 
++[dev-dependencies]
++devices = { workspace = true, features = ["test-util"] }
++
+ [target.'cfg(any(target_os = "android", target_os = "linux"))'.dependencies]
+ jail = { workspace = true }
+ minijail = "*"
+diff --git a/devices/device_virtio_snd/src/vhost_user.rs b/devices/device_virtio_snd/src/vhost_user.rs
+index e3ab97e..65075de 100644
+--- a/devices/device_virtio_snd/src/vhost_user.rs
++++ b/devices/device_virtio_snd/src/vhost_user.rs
+@@ -7,7 +7,6 @@ pub mod sys;
+ use std::borrow::Borrow;
+ use std::rc::Rc;
+ 
+-use anyhow::anyhow;
+ use anyhow::bail;
+ use anyhow::Context;
+ use base::error;
+@@ -60,6 +59,9 @@ use crate::parameters::Parameters;
+ // 2 - tx
+ // 3 - rx
+ const PCM_RESPONSE_WORKER_IDX_OFFSET: usize = 2;
++
++type PcmResponses = Rc<AsyncRwLock<mpsc::UnboundedReceiver<PcmResponse>>>;
++
+ struct SndBackend {
+     ex: Executor,
+     cfg: virtio_snd_config,
+@@ -71,8 +73,10 @@ struct SndBackend {
+     streams: Rc<AsyncRwLock<Vec<AsyncRwLock<StreamInfo>>>>,
+     tx_send: mpsc::UnboundedSender<PcmResponse>,
+     rx_send: mpsc::UnboundedSender<PcmResponse>,
+-    tx_recv: Option<mpsc::UnboundedReceiver<PcmResponse>>,
+-    rx_recv: Option<mpsc::UnboundedReceiver<PcmResponse>>,
++    // Luzarix: not given away to the worker of the queue. A device that is saved while it runs
++    // stops its queues and starts them again, and answers that came in between are not lost.
++    tx_recv: PcmResponses,
++    rx_recv: PcmResponses,
+     // Appended to logs for when there are mutliple audio devices.
+     card_index: usize,
+     unmap_guest_memory_on_fork: bool,
+@@ -139,8 +143,8 @@ impl SndBackend {
+             streams,
+             tx_send,
+             rx_send,
+-            tx_recv: Some(tx_recv),
+-            rx_recv: Some(rx_recv),
++            tx_recv: Rc::new(AsyncRwLock::new(tx_recv)),
++            rx_recv: Rc::new(AsyncRwLock::new(rx_recv)),
+             card_index,
+             unmap_guest_memory_on_fork,
+         })
+@@ -243,13 +247,10 @@ impl VhostUserDevice for SndBackend {
+             1 => Some(self.ex.spawn_local(async move { Ok(()) })),
+             2 | 3 => {
+                 let (send, recv) = if idx == 2 {
+-                    (self.tx_send.clone(), self.tx_recv.take())
++                    (self.tx_send.clone(), self.tx_recv.clone())
+                 } else {
+-                    (self.rx_send.clone(), self.rx_recv.take())
++                    (self.rx_send.clone(), self.rx_recv.clone())
+                 };
+-                let mut recv = recv.ok_or_else(|| {
+-                    anyhow!("[Card {}] queue restart is not supported", self.card_index)
+-                })?;
+                 let streams = Rc::clone(&self.streams);
+                 let queue_pcm_queue = queue.clone();
+                 let queue_task = self.ex.spawn_local(async move {
+@@ -259,6 +260,7 @@ impl VhostUserDevice for SndBackend {
+ 
+                 let queue_response_queue = queue.clone();
+                 let response_queue_task = self.ex.spawn_local(async move {
++                    let mut recv = recv.lock().await;
+                     send_pcm_response_worker(queue_response_queue, &mut recv, None).await
+                 });
+ 
+@@ -420,3 +422,42 @@ impl VhostUserDevice for SndBackend {
+         Ok(())
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use base::Event;
++    use devices::virtio::Interrupt;
++    use devices::virtio::QueueConfig;
++    use vm_memory::GuestAddress;
++
++    use super::*;
++
++    /// Luzarix: a device that is saved while it runs goes on afterwards.
++    #[test]
++    fn queues_start_again() {
++        let ex = Executor::new().unwrap();
++        let mut backend = SndBackend::new(
++            &ex,
++            Parameters::default(),
++            #[cfg(windows)]
++            None,
++            0,
++        )
++        .unwrap();
++        let mem = GuestMemory::new(&[(GuestAddress(0), 0x10000)]).unwrap();
++        for _ in 0..3 {
++            for idx in 0..MAX_QUEUE_NUM {
++                let mut queue = QueueConfig::new(16, 0);
++                queue.set_ready(true);
++                let queue = queue
++                    .activate(&mem, Event::new().unwrap(), Interrupt::new_for_test())
++                    .unwrap();
++                backend.start_queue(idx, queue, mem.clone()).unwrap();
++            }
++            for idx in 0..MAX_QUEUE_NUM {
++                backend.stop_queue(idx).unwrap();
++            }
++            backend.snapshot().unwrap();
++        }
++    }
++}
+diff --git a/disk/src/sys/windows.rs b/disk/src/sys/windows.rs
+index 0a4d7a8..d080990 100644
+--- a/disk/src/sys/windows.rs
++++ b/disk/src/sys/windows.rs
+@@ -36,8 +36,8 @@ pub fn open_raw_disk_image(params: &DiskFileParams) -> Result<File> {
+             // Shared read-only file access.
+             options.share_mode(FILE_SHARE_READ);
+         } else {
+-            // Exclusive file access.
+-            options.share_mode(0);
++            // Luzarix: nobody else writes; a snapshot copies the disk of a guest that stands still.
++            options.share_mode(FILE_SHARE_READ);
+         }
+     }
+ 
+-- 
+2.54.0.windows.1
+

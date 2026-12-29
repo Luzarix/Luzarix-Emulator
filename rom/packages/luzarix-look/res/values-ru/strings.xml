@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright 2026 The Luzarix Authors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<resources>
+    <string name="folder_tools">Инструменты</string>
+    <string name="clock">Часы</string>
+    <string name="date_format">EEEE, d MMMM</string>
+</resources>

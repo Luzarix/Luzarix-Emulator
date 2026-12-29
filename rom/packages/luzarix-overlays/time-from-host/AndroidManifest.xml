@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright 2026 The Luzarix Authors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Android's automatic time comes from the computer first (ADR 0040, "Time"). The agent tells it after every
+     `time.set` (`cmd time_detector suggest_external_time`, luzarix-agent/agentd/src/clock.rs). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.luzarix.overlay.timefromhost">
+    <application android:hasCode="false" />
+    <overlay
+        android:targetPackage="android"
+        android:isStatic="true"
+        android:priority="12" />
+</manifest>

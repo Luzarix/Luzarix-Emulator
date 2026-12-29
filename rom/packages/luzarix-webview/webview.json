@@ -1,0 +1,23 @@
+{
+  "stable": "159.0.8154.58",
+  "branch_position": 1739869,
+  "checked": "2026-12-03",
+  "builds": {
+    "x86_64": {
+      "object": "AndroidDesktop_x64/1739905/chrome-android-desktop.zip",
+      "revision": 1739905,
+      "git_revision": "add2dc6bfb84b905c983006e60e23494a082f500",
+      "archive_sha256": "dcb8b86b28e07c3b75ebddf596ce31c654b6b91f8f46f04738bb7b7283fe141e",
+      "webview_sha256": "077413b4f8d6b0bc4d40bb1bffa8893d9db0e8224e98c944d25c4d488d9fff78",
+      "browser_sha256": "b721b2331142f821b12cc51573a949dde62384e34cc75d6ed227d4bf1000fdeb"
+    },
+    "arm64": {
+      "object": "Android_Arm64/1739876/chrome-android.zip",
+      "revision": 1739876,
+      "git_revision": "4be40f614de994c63faf7ec7fe16d67e209acf43",
+      "archive_sha256": "3ca3bd82e90ebe06211cbe110710382d34cfaa54d65bdb94853a658dc37a1e01",
+      "webview_sha256": "e583564aa4e7e4d3ed8f181f5481eb74632c0c946c774941cca084aaad26b702",
+      "browser_sha256": "a57370650c3c8e184eaed3b42d3240f9b3ad5b8045f59e56f289a19b47b896cc"
+    }
+  }
+}

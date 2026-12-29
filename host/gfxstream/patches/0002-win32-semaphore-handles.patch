@@ -1,0 +1,36 @@
+diff --git a/host/vulkan/vk_decoder_global_state.cpp b/host/vulkan/vk_decoder_global_state.cpp
+index 6e7e1f0..0b1de36 100644
+--- a/host/vulkan/vk_decoder_global_state.cpp
++++ b/host/vulkan/vk_decoder_global_state.cpp
+@@ -5765,7 +5765,11 @@ class VkDecoderGlobalState::Impl {
+             L"",
+         };
+ 
+-        return vk->vkImportSemaphoreWin32HandleKHR(device, &win32ImportInfo);
++        VkResult result = vk->vkImportSemaphoreWin32HandleKHR(device, &win32ImportInfo);
++        // Luzarix: importing a Windows handle does not transfer its ownership (Vulkan spec,
++        // VkImportSemaphoreWin32HandleInfoKHR): the duplicate is closed here.
++        CloseHandle(handle);
++        return result;
+ #else
+         {
+             std::lock_guard<std::mutex> lock(mMutex);
+@@ -5947,11 +5951,16 @@ class VkDecoderGlobalState::Impl {
+     void destroySemaphoreWithExclusiveInfo(VkDevice device, VulkanDispatch* deviceDispatch,
+                                            VkSemaphore semaphore, DeviceInfo& deviceInfo,
+                                            SemaphoreInfo& semaphoreInfo) {
+-#ifndef _WIN32
+         if (semaphoreInfo.externalHandle != VK_EXT_SYNC_HANDLE_INVALID) {
++#ifdef _WIN32
++            // Luzarix: the handle exported by vkGetSemaphoreWin32HandleKHR is ours to close (a leaked
++            // handle per exported semaphore otherwise).
++            CloseHandle(semaphoreInfo.externalHandle);
++#else
+             close(semaphoreInfo.externalHandle);
+-        }
+ #endif
++            semaphoreInfo.externalHandle = VK_EXT_SYNC_HANDLE_INVALID;
++        }
+         if (!deviceInfo.deviceOpTracker) {
+             GFXSTREAM_ERROR("%s called after device destroy", __func__);
+         }

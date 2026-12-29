@@ -1,0 +1,8 @@
+# Copyright 2026 The Luzarix Authors
+# SPDX-License-Identifier: Apache-2.0
+# Luzarix board: the frame signal rests while nothing is drawn (ADR 0054). `libluzh.so` and the composer service that loads
+# it lie over the folders of the composer's APEX. init.rc has activated the APEXes in its own `post-fs-data`; the service
+# starts later, with the class `hal`. A mount that fails leaves the service as the image has it: the signal never rests.
+on post-fs-data
+    mount overlay overlay /apex/com.android.hardware.graphics.composer/lib64 ro lowerdir=/vendor/lib64/luzarix-composer:/apex/com.android.hardware.graphics.composer/lib64
+    mount overlay overlay /apex/com.android.hardware.graphics.composer/bin/hw ro lowerdir=/vendor/bin/luzarix-composer:/apex/com.android.hardware.graphics.composer/bin/hw

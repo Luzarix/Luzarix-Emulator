@@ -1,0 +1,199 @@
+From 310a0f61f884d84e6e9f39a93da4bf59c6e8b41d Mon Sep 17 00:00:00 2001
+From: The Luzarix Authors <noreply@luzarix.invalid>
+Date: Wed, 23 Dec 2026 21:16:45 +0200
+Subject: [PATCH] Luzarix 0017: a connection the host closes ends in the guest,
+ and a full guest does not spin
+
+When a program of the host closed its end of a vsock connection, the device kept the connection: the
+guest was never told, and the pipe's name stayed taken, so no other program could connect to that
+port again. The guest now gets a reset after the data it was sent, and the connection is gone.
+
+A connection whose guest has no room for more data is left out of the wait until the guest tells of
+room; its event stayed signalled and kept the loop spinning. The count of bytes on the way uses the
+32-bit counters of the protocol, which wrap. The host's pipe is read in 32 KiB instead of 4 KiB.
+---
+ .../src/sys/windows/vsock.rs                  | 110 +++++++++++++-----
+ 1 file changed, 82 insertions(+), 28 deletions(-)
+
+diff --git a/devices/device_virtio_vsock/src/sys/windows/vsock.rs b/devices/device_virtio_vsock/src/sys/windows/vsock.rs
+index 0b06081..8f77eb9 100644
+--- a/devices/device_virtio_vsock/src/sys/windows/vsock.rs
++++ b/devices/device_virtio_vsock/src/sys/windows/vsock.rs
+@@ -105,7 +105,8 @@ const KB: usize = 1024;
+ /// Size of the buffer we read into from the host side named pipe. Note that data flows from the
+ /// host pipe -> this buffer -> rx queue.
+ /// This should be large enough to facilitate fast transmission of host data, see b/232950349.
+-const TEMP_READ_BUF_SIZE_BYTES: usize = 4 * KB;
++// Luzarix: 32 KiB instead of 4: every read costs a wakeup of the executor and a new set of futures.
++const TEMP_READ_BUF_SIZE_BYTES: usize = 32 * KB;
+ 
+ /// In the case where the host side named pipe does not have a specified buffer size, we'll default
+ /// to telling the guest that this is the amount of extra RX space available (e.g. buf_alloc).
+@@ -411,6 +412,26 @@ struct VsockConnection {
+     is_buffer_full: bool,
+ }
+ 
++impl VsockConnection {
++    /// Luzarix: bytes the guest can still take. The counters of the protocol are 32 bits wide and wrap.
++    fn peer_free(&self) -> usize {
++        let in_flight = (self.tx_cnt as u32).wrapping_sub(self.peer_recv_cnt as u32);
++        self.peer_buf_alloc.saturating_sub(in_flight as usize)
++    }
++
++    /// Luzarix: takes the guest's buffer state from a packet; `true` when the connection waited for it and its pipe can
++    /// be read again.
++    fn update_peer(&mut self, header: &virtio_vsock_hdr) -> bool {
++        self.peer_recv_cnt = header.fwd_cnt.to_native() as usize;
++        self.peer_buf_alloc = header.buf_alloc.to_native() as usize;
++        let resumes = self.is_buffer_full && self.peer_free() >= TEMP_READ_BUF_SIZE_BYTES;
++        if resumes {
++            self.is_buffer_full = false;
++        }
++        resumes
++    }
++}
++
+ struct Worker {
+     _mem: GuestMemory,
+     host_guid: Option<String>,
+@@ -549,7 +570,9 @@ impl Worker {
+             // This needs to be its own scope since it holds a RwLock on `self.connections`.
+             {
+                 let connections = self.connections.read_lock().await;
+-                for (port, connection) in connections.iter() {
++                // Luzarix: a connection whose guest has no room is left out until the guest tells of room
++                // (`update_peer`); its event stays signalled and would keep this loop spinning.
++                for (port, connection) in connections.iter().filter(|(_, c)| !c.is_buffer_full) {
+                     let h_evt = connection
+                         .overlapped
+                         .get_h_event_ref()
+@@ -628,19 +651,9 @@ impl Worker {
+                 // read from the host pipe. If not, we should continue to
+                 // process other sockets as each socket has an independent
+                 // buffer.
+-                let peer_free_buf_size =
+-                    connection.peer_buf_alloc - (connection.tx_cnt - connection.peer_recv_cnt);
+-                if peer_free_buf_size < TEMP_READ_BUF_SIZE_BYTES {
+-                    if !connection.is_buffer_full {
+-                        warn!(
+-                            "vsock: port {}: Peer has insufficient free buffer space ({} bytes available)",
+-                            port, peer_free_buf_size
+-                        );
+-                        connection.is_buffer_full = true;
+-                    }
++                if connection.peer_free() < TEMP_READ_BUF_SIZE_BYTES {
++                    connection.is_buffer_full = true;
+                     continue;
+-                } else if connection.is_buffer_full {
+-                    connection.is_buffer_full = false;
+                 }
+ 
+                 let pipe_connection = &mut connection.pipe;
+@@ -670,9 +683,17 @@ impl Worker {
+                 let data_size = match pipe_connection.get_overlapped_result(&mut *overlapped) {
+                     Ok(size) => size as usize,
+                     Err(e) => {
+-                        error!("vsock: port {}: Failed to read from pipe {}", port, e);
+-                        // TODO(b/237278629): Close the connection if we fail to read.
+-                        continue 'connections_changed;
++                        info!("vsock: port {}: closed by the host: {}", port, e);
++                        connections.remove(&port);
++                        let mut recv_queue_lock = recv_queue.lock().await;
++                        let reset_fut = self
++                            .send_reset_to_guest(&mut recv_queue_lock, &mut rx_queue_evt, port)
++                            .fuse();
++                        pin_mut!(reset_fut);
++                        select_biased! {
++                            _ = reset_fut => continue 'connections_changed,
++                            _ = stop_rx => break 'connections_changed,
++                        }
+                     }
+                 };
+ 
+@@ -726,12 +747,19 @@ impl Worker {
+                 // after this function is called. We ensure safety
+                 // by allocating the buffer and overlapped struct
+                 // on the heap.
+-                unsafe {
+-                    match pipe_connection.read_overlapped(&mut buffer[..], &mut *overlapped) {
+-                        Ok(()) => {}
+-                        Err(e) => {
+-                            error!("vsock: port {}: Failed to read from pipe {}", port, e);
+-                        }
++                let read =
++                    unsafe { pipe_connection.read_overlapped(&mut buffer[..], &mut *overlapped) };
++                if let Err(e) = read {
++                    info!("vsock: port {}: closed by the host: {}", port, e);
++                    connections.remove(&port);
++                    let mut recv_queue_lock = recv_queue.lock().await;
++                    let reset_fut = self
++                        .send_reset_to_guest(&mut recv_queue_lock, &mut rx_queue_evt, port)
++                        .fuse();
++                    pin_mut!(reset_fut);
++                    select_biased! {
++                        _ = reset_fut => continue 'connections_changed,
++                        _ = stop_rx => break 'connections_changed,
+                     }
+                 }
+             }
+@@ -933,8 +961,9 @@ impl Worker {
+             let mut connections = self.connections.lock().await;
+             if let Some(connection) = connections.get_mut(&port) {
+                 // Update peer buffer/recv counters
+-                connection.peer_recv_cnt = header.fwd_cnt.to_native() as usize;
+-                connection.peer_buf_alloc = header.buf_alloc.to_native() as usize;
++                if connection.update_peer(&header) {
++                    self.connection_event.signal().map_err(VsockError::ResetEventObject)?;
++                }
+ 
+                 let pipe = &mut connection.pipe;
+                 // We have to provide a OVERLAPPED struct to write to the pipe.
+@@ -1301,10 +1330,14 @@ impl Worker {
+                 let port = PortPair::from_tx_header(&header);
+                 let mut connections = self.connections.lock().await;
+                 if let Some(connection) = connections.get_mut(&port) {
+-                    connection.peer_recv_cnt = header.fwd_cnt.to_native() as usize;
+-                    connection.peer_buf_alloc = header.buf_alloc.to_native() as usize;
++                    if connection.update_peer(&header) {
++                        self.connection_event
++                            .signal()
++                            .expect("vsock: failed to write to event");
++                    }
+                 } else {
+-                    error!("vsock: port {}: got credit update on unknown port", port);
++                    // Luzarix: usual after the host closed: the guest still reads what it was sent.
++                    info!("vsock: port {}: got credit update on unknown port", port);
+                     is_open = false;
+                 }
+             }
+@@ -1416,6 +1449,27 @@ impl Worker {
+         }
+     }
+ 
++    /// Luzarix: the program of the host closed its end of the pipe. Everything it sent is with the guest by now; the
++    /// reset ends the guest's socket after that data. Without it the guest never learnt of the end, and the
++    /// connection kept the pipe's name, so that no other program could connect to the port.
++    async fn send_reset_to_guest(
++        &self,
++        queue: &mut Queue,
++        queue_evt: &mut EventAsync,
++        port: PortPair,
++    ) -> Result<()> {
++        let reset = virtio_vsock_hdr {
++            src_cid: Le64::from(VMADDR_CID_HOST),
++            dst_cid: Le64::from(self.guest_cid),
++            src_port: Le32::from(port.host),
++            dst_port: Le32::from(port.guest),
++            type_: TYPE_STREAM_SOCKET.into(),
++            op: vsock_op::VIRTIO_VSOCK_OP_RST.into(),
++            ..Default::default()
++        };
++        self.write_bytes_to_queue(queue, queue_evt, reset.as_bytes()).await
++    }
++
+     async fn write_bytes_to_queue(
+         &self,
+         queue: &mut Queue,
+-- 
+2.54.0.windows.1
+
