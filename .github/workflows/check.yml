@@ -33,7 +33,20 @@ jobs:
         run: rustup toolchain install
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
-          tool: cargo-nextest@0.9.152,cargo-deny@0.22.2,actionlint@1.7.12
+          tool: cargo-nextest@0.9.152,cargo-deny@0.22.2
+      # install-action does not know actionlint: the published archive, checked against its own SHA-256.
+      - name: actionlint 1.7.12
+        shell: pwsh
+        env:
+          ARCHIVE: actionlint_1.7.12_windows_amd64.zip
+          SHA256: 6e7241b51e6817ea6a047693d8e6fed13b31819c9a0dd6c5a726e1592d22f6e9
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP $env:ARCHIVE
+          $folder = Join-Path $env:RUNNER_TEMP 'actionlint'
+          Invoke-WebRequest "https://github.com/rhysd/actionlint/releases/download/v1.7.12/$env:ARCHIVE" -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $env:SHA256) { throw "$env:ARCHIVE is not the published one" }
+          Expand-Archive $archive $folder
+          $folder >> $env:GITHUB_PATH
       - name: All checks
         run: powershell -NoProfile -File ci/check.ps1
 
@@ -74,9 +87,10 @@ jobs:
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-fuzz
+      # The target is named: the prebuilt cargo-fuzz is a musl program and would take musl for the fuzz targets too.
       - name: Short fuzzing of every target
         working-directory: vmm/fuzz
         run: |
           for target in $(cargo +nightly fuzz list); do
-            cargo +nightly fuzz run "$target" -- -max_total_time=60
+            cargo +nightly fuzz run --target x86_64-unknown-linux-gnu "$target" -- -max_total_time=60
           done
