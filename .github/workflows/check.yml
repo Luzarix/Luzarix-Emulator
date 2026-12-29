@@ -50,34 +50,6 @@ jobs:
       - name: All checks
         run: powershell -NoProfile -File ci/check.ps1
 
-  macos:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
-        with:
-          python-version: "3.12"
-      - run: python -m pip install -r ci/requirements.txt
-      - name: Rust toolchain from vmm/rust-toolchain.toml
-        working-directory: vmm
-        run: rustup toolchain install
-      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
-        with:
-          tool: cargo-nextest@0.9.152
-      - name: rustfmt
-        working-directory: vmm
-        run: cargo fmt --all --check
-      - name: clippy
-        working-directory: vmm
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: unit tests
-        working-directory: vmm
-        run: cargo nextest run --workspace --locked --profile ci --no-tests=pass
-      - name: code rules and python tests
-        run: |
-          python ci/check_code_rules.py
-          python -m pytest tests -q
-
   fuzz:
     runs-on: ubuntu-latest
     steps:

@@ -3,7 +3,8 @@
 | What | Where | Runs |
 |---|---|---|
 | `check.ps1` | any Windows machine: `powershell -NoProfile -File ci/check.ps1 [-Coverage] [-Fuzz]` | rustfmt, clippy (host + `aarch64-apple-darwin`), build, nextest, doc tests, cargo-deny, `check_code_rules.py`, `spdx.py` (licence headers), `public_tree.py` (no private links, machine paths or addresses), pytest, actionlint |
-| `.github/workflows/check.yml` | GitHub cloud runners (`windows-latest`, `macos-latest`) | `check.ps1` on Windows; fmt, clippy, tests, code rules natively on macOS arm64 |
+| `.github/workflows/check.yml` | GitHub cloud runners (`windows-latest`, `ubuntu-latest`) | `check.ps1` on Windows; every fuzz target for 60 s on Linux |
+| `.github/workflows/check-macos.yml` | GitHub cloud runner (`macos-latest`) | fmt, clippy, tests, code rules natively on macOS arm64; a run without a runner within 15 minutes is cancelled by GitHub |
 | Release checks | the maintainer's computer, by hand | `check.ps1` and everything that starts a device: [`tests/spikes/release`](../tests/spikes/release) |
 
 Cloud runners have no nested virtualization, so nothing on GitHub starts a device. There is no self-hosted runner: with a public
